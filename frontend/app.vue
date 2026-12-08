@@ -144,11 +144,38 @@
               <button v-if="canReview" type="button" class="secondary" @click="viewFinding(f.id)">{{ findingDetail?.id === f.id ? 'Cerrar detalle' : 'Ver detalle' }}</button>
             </div>
           </div>
-          <dl v-if="canReview && findingDetail?.id === f.id" class="finding-detail">
+          <div v-if="canReview && findingDetail?.id === f.id" class="finding-detail">
+            <dl>
             <dt>Evidencia</dt><dd>{{ findingDetail.evidence || 'Sin registrar' }}</dd>
             <dt>Impacto</dt><dd>{{ findingDetail.impact || 'Sin registrar' }}</dd>
             <dt>Recomendación</dt><dd>{{ findingDetail.recommendation || 'Sin registrar' }}</dd>
-          </dl>
+            </dl>
+            <section class="finding-verifications">
+              <h3>Verificación de la corrección</h3>
+              <p v-if="!findingDetail.verifications.length">Aún no hay resultados de verificación.</p>
+              <ul v-else>
+                <li v-for="verification in findingDetail.verifications" :key="verification.id">
+                  <strong>{{ verification.status === 'PASSED' ? 'Corrección verificada' : 'Corrección insuficiente' }}</strong>
+                  <span v-if="verification.verified_at"> · {{ new Date(verification.verified_at).toLocaleString() }}</span>
+                  <p>{{ verification.notes }}</p>
+                </li>
+              </ul>
+              <form v-if="canWrite && ['FIXED', 'RETEST'].includes(f.status)"
+                class="form inventory-form" @submit.prevent="saveVerification(f.id)">
+                <label><span id="verification-result">Resultado</span>
+                  <select v-model="verificationForm.result" aria-labelledby="verification-result" required>
+                    <option value="" disabled>Selecciona un resultado</option>
+                    <option value="PASSED">Corrección verificada</option>
+                    <option value="FAILED">Corrección insuficiente</option>
+                  </select>
+                </label>
+                <label class="scope-field">Observaciones
+                  <textarea v-model="verificationForm.notes" rows="3" maxlength="4000" required></textarea>
+                </label>
+                <button :disabled="savingVerification">Guardar verificación</button>
+              </form>
+            </section>
+          </div>
         </div>
       </section>
 
@@ -246,7 +273,12 @@ const certificatePem = ref('')
 const savingCertificate = ref(false)
 const assets = ref<Asset[]>([])
 const findings = ref<any[]>([])
-type FindingDetail = { id: string; evidence?: string; impact?: string; recommendation?: string }
+type Verification = { id: string; status: string; notes?: string; verified_at?: string }
+type FindingDetail = {
+  id: string; evidence?: string; impact?: string; recommendation?: string; verifications: Verification[];
+}
+const verificationForm = reactive({ result: '', notes: '' })
+const savingVerification = ref(false)
 const findingDetail = ref<FindingDetail | null>(null)
 let findingDetailRequest = 0
 const findingSeverities = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO']
@@ -468,13 +500,40 @@ async function viewFinding(id: string) {
   const currentSession = session.value
   const close = findingDetail.value?.id === id
   findingDetail.value = null
+  verificationForm.result = ''
+  verificationForm.notes = ''
   if (close) return
   error.value = ''
   try {
-    const detail = await request<FindingDetail>(`findings/${id}`)
-    if (requestId === findingDetailRequest && currentSession === session.value) findingDetail.value = detail
+    const [detail, verifications] = await Promise.all([
+      request<Omit<FindingDetail, 'verifications'>>(`findings/${id}`),
+      request<Verification[]>(`qa/${id}`),
+    ])
+    if (requestId === findingDetailRequest && currentSession === session.value) {
+      findingDetail.value = { ...detail, verifications: verifications.filter(item => item.verified_at) }
+    }
   } catch (e: any) {
     if (requestId === findingDetailRequest) error.value = e?.data?.message || 'No se pudo cargar el detalle.'
+  }
+}
+async function saveVerification(id: string) {
+  if (savingVerification.value) return
+  const currentSession = session.value
+  savingVerification.value = true
+  error.value = ''
+  try {
+    const result = await request<Verification>(`qa/${id}`, { method: 'POST', body: { ...verificationForm } })
+    if (currentSession === session.value && findingDetail.value?.id === id) {
+      findingDetail.value.verifications.unshift(result)
+      verificationForm.result = ''
+      verificationForm.notes = ''
+    }
+    await load()
+  } catch (e: any) {
+    await load()
+    if (currentSession === session.value) error.value = e?.data?.message || 'No se pudo guardar la verificación.'
+  } finally {
+    savingVerification.value = false
   }
 }
 async function changeStatus(f:any) {
@@ -516,6 +575,7 @@ watch(tab, load)
 
 <style>
 .finding-detail { margin: 0 0 12px; padding: 12px 16px; background: var(--bg); border-radius: 8px; }
+.finding-verifications li p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .finding-detail dt { font-weight: 600; }
 .finding-detail dd { margin: 4px 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .report-download { color: var(--primary); font-weight: 600; white-space: nowrap; }

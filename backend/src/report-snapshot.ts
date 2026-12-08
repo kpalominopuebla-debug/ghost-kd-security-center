@@ -11,12 +11,15 @@ export const insertJsonReport = `
       COALESCE((SELECT jsonb_agg(to_jsonb(c) ORDER BY c.asset_id)
         FROM (SELECT c.asset_id, c.hostname, c.hostname_matches, c.valid_from, c.valid_until,
           c.fingerprint, c.recorded_at, a.url IS DISTINCT FROM c.asset_url AS stale
-          FROM asset_certificates c JOIN assets a ON a.id = c.asset_id) c), '[]'::jsonb) AS certificates
+          FROM asset_certificates c JOIN assets a ON a.id = c.asset_id) c), '[]'::jsonb) AS certificates,
+      COALESCE((SELECT jsonb_agg(to_jsonb(q) ORDER BY q.verified_at, q.id)
+        FROM (SELECT id, finding_id, status, verified_at FROM qa_tests WHERE verified_at IS NOT NULL) q),
+        '[]'::jsonb) AS verifications
   ), saved AS (
     INSERT INTO reports(id, name, format, status, created_at, snapshot)
     SELECT $1::uuid, $2::text, 'JSON', 'READY', at, jsonb_build_object(
       'schemaVersion', 1, 'reportId', $1::uuid, 'name', $2::text, 'generatedAt', at,
-      'assets', assets, 'findings', findings, 'certificates', certificates
+      'assets', assets, 'findings', findings, 'certificates', certificates, 'verifications', verifications
     ) FROM captured
     RETURNING id, name, format, status, created_at
   ), logged AS (
