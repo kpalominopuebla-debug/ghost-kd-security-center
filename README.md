@@ -40,13 +40,17 @@ Usa el mismo comando con un correo distinto para dar de alta a una persona o con
 
 Todos los usuarios autenticados ven el tablero, el inventario y el resumen de hallazgos del equipo. Los roles se combinan. El inicio de sesión crea una sesión de ocho horas mediante una cookie HttpOnly. Para uso interno fuera de localhost, sirve el panel mediante HTTPS y configura `SESSION_COOKIE_SECURE=true`.
 
+## Inventario de activos
+
+Desde **Assets**, un analista puede registrar sitios web, aplicaciones, tiendas y otros activos, y actualizar su ficha posteriormente. La URL admite HTTP y HTTPS. El responsable y el alcance autorizado son campos opcionales de inventario. El alcance documenta dominios, rutas y exclusiones acordadas. Las fichas anteriores siguen disponibles con sus datos previos.
+
 ## API principal (prefijo `/api/v1`)
 
 - `GET /health` — salud del backend, público.
 - `POST /auth/login`, `GET /auth/session`, `POST /auth/logout` — inicio, consulta y cierre de sesión.
 - `GET /dashboard`, `GET /assets`, `GET /findings`, `GET /meta` — acceso autenticado.
 - `GET /findings/:id`, `GET /scans`, `GET /reports`, `GET /qa/:findingId` — analista o auditor.
-- `POST /assets`, `PATCH /findings/:id/status`, `POST /scans`, `POST /reports`, `POST /intelligence/analyze` — analista.
+- `POST /assets`, `PATCH /assets/:id/inventory`, `PATCH /findings/:id/status`, `POST /scans`, `POST /reports`, `POST /intelligence/analyze` — analista.
 - `GET /audit` — administrador o auditor.
 - `GET /users`, `PATCH /users/:id` — administrador.
 
