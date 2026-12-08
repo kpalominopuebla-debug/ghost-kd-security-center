@@ -91,6 +91,22 @@
           <button :disabled="savingCertificate">Guardar evidencia TLS</button>
           <button type="button" class="secondary" @click="closeCertificateForm">Cancelar</button>
         </form>
+        <form v-if="findingAsset && canWrite" class="form inventory-form" @submit.prevent="saveFinding">
+          <h2 class="scope-field">Nuevo hallazgo en {{ findingAsset.name }}</h2>
+          <label>Título <input v-model="findingForm.title" maxlength="300" required /></label>
+          <label><span id="finding-severity-label">Severidad</span>
+            <select v-model="findingForm.severity" aria-labelledby="finding-severity-label">
+              <option v-for="severity in findingSeverities" :key="severity" :value="severity">{{ severity }}</option>
+            </select>
+          </label>
+          <label class="scope-field">Evidencia
+            <textarea v-model="findingForm.evidence" rows="3" maxlength="8000" placeholder="Observaciones verificadas, sin credenciales"></textarea>
+          </label>
+          <label class="scope-field">Impacto <textarea v-model="findingForm.impact" rows="2" maxlength="4000"></textarea></label>
+          <label class="scope-field">Recomendación <textarea v-model="findingForm.recommendation" rows="2" maxlength="4000"></textarea></label>
+          <button :disabled="savingFinding">Guardar hallazgo</button>
+          <button type="button" class="secondary" @click="closeFindingForm">Cancelar</button>
+        </form>
         <p v-if="!assets.length">Aún no hay activos registrados.</p>
         <div v-for="a in assets" :key="a.id" class="finding inventory-entry">
           <div>
@@ -108,6 +124,7 @@
           </div>
           <div v-if="canWrite" class="inventory-actions">
             <button type="button" class="secondary" @click="openAssetForm(a)">Editar ficha</button>
+            <button type="button" class="secondary" @click="openFindingForm(a)">Nuevo hallazgo</button>
             <button v-if="a.url" type="button" class="secondary" @click="openCertificateForm(a)">Registrar TLS</button>
           </div>
         </div>
@@ -117,12 +134,21 @@
         <div class="form">
           <select v-model="statusFilter"><option value="">Todos los estados</option><option v-for="s in statuses" :key="s" :value="s">{{ s }}</option></select>
         </div>
-        <div v-for="f in filteredFindings" :key="f.id" class="finding">
-          <div><b>{{ f.title }}</b><small>{{ f.id }} · {{ f.asset || f.asset_id }} · score {{ f.riskScore }}</small></div>
-          <div class="finding-right">
-            <span :class="['badge', String(f.severity).toLowerCase()]">{{ f.severity }}</span>
-            <select v-model="f.status" :disabled="!canWrite" @change="changeStatus(f)"><option v-for="s in statuses" :key="s" :value="s">{{ s }}</option></select>
+        <p v-if="!filteredFindings.length">No hay hallazgos para mostrar.</p>
+        <div v-for="f in filteredFindings" :key="f.id">
+          <div class="finding">
+            <div><b>{{ f.title }}</b><small>{{ f.id }} · {{ f.asset || f.asset_id }} · score {{ f.riskScore }}</small></div>
+            <div class="finding-right">
+              <span :class="['badge', String(f.severity).toLowerCase()]">{{ f.severity }}</span>
+              <select v-model="f.status" aria-label="Estado del hallazgo" :disabled="!canWrite" @change="changeStatus(f)"><option v-for="s in statuses" :key="s" :value="s">{{ s }}</option></select>
+              <button v-if="canReview" type="button" class="secondary" @click="viewFinding(f.id)">{{ findingDetail?.id === f.id ? 'Cerrar detalle' : 'Ver detalle' }}</button>
+            </div>
           </div>
+          <dl v-if="canReview && findingDetail?.id === f.id" class="finding-detail">
+            <dt>Evidencia</dt><dd>{{ findingDetail.evidence || 'Sin registrar' }}</dd>
+            <dt>Impacto</dt><dd>{{ findingDetail.impact || 'Sin registrar' }}</dd>
+            <dt>Recomendación</dt><dd>{{ findingDetail.recommendation || 'Sin registrar' }}</dd>
+          </dl>
         </div>
       </section>
 
@@ -220,6 +246,13 @@ const certificatePem = ref('')
 const savingCertificate = ref(false)
 const assets = ref<Asset[]>([])
 const findings = ref<any[]>([])
+type FindingDetail = { id: string; evidence?: string; impact?: string; recommendation?: string }
+const findingDetail = ref<FindingDetail | null>(null)
+let findingDetailRequest = 0
+const findingSeverities = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO']
+const findingAsset = ref<Asset | null>(null)
+const findingForm = reactive({ title: '', severity: 'MEDIUM', evidence: '', impact: '', recommendation: '' })
+const savingFinding = ref(false)
 const scans = ref<any[]>([])
 type Report = { id: string; name: string; format: string; created_at?: string; downloadable: boolean }
 const reports = ref<Report[]>([])
@@ -280,6 +313,9 @@ async function logout() {
     scans.value = []; reports.value = []; auditLogs.value = []; users.value = []
     certificates.value = {}
     closeCertificateForm()
+    closeFindingForm()
+    findingDetail.value = null
+    findingDetailRequest++
     error.value = ''
   } catch (e: any) {
     error.value = e?.data?.message || 'No se pudo cerrar la sesión.'
@@ -340,6 +376,7 @@ function closeCertificateForm() {
 }
 
 function openCertificateForm(asset: Asset) {
+  closeFindingForm()
   showAssetForm.value = false
   error.value = ''
   certificateAsset.value = asset
@@ -362,6 +399,7 @@ async function saveCertificate() {
 }
 
 function openAssetForm(asset?: Asset) {
+  closeFindingForm()
   closeCertificateForm()
   editAssetId.value = asset?.id ?? ''
   Object.assign(assetForm, {
@@ -394,6 +432,49 @@ async function saveAsset() {
     error.value = e?.data?.message || 'No se pudo guardar la ficha.'
   } finally {
     savingAsset.value = false
+  }
+}
+function closeFindingForm() {
+  findingAsset.value = null
+  Object.assign(findingForm, { title: '', severity: 'MEDIUM', evidence: '', impact: '', recommendation: '' })
+}
+
+function openFindingForm(asset: Asset) {
+  showAssetForm.value = false
+  closeCertificateForm()
+  closeFindingForm()
+  findingAsset.value = asset
+  error.value = ''
+}
+
+async function saveFinding() {
+  if (!findingAsset.value || savingFinding.value) return
+  savingFinding.value = true
+  error.value = ''
+  try {
+    await request(`assets/${findingAsset.value.id}/findings`, { method: 'POST', body: findingForm })
+    closeFindingForm()
+    statusFilter.value = ''
+    tab.value = 'Findings'
+  } catch (e: any) {
+    error.value = e?.data?.message || 'No se pudo guardar el hallazgo.'
+  } finally {
+    savingFinding.value = false
+  }
+}
+
+async function viewFinding(id: string) {
+  const requestId = ++findingDetailRequest
+  const currentSession = session.value
+  const close = findingDetail.value?.id === id
+  findingDetail.value = null
+  if (close) return
+  error.value = ''
+  try {
+    const detail = await request<FindingDetail>(`findings/${id}`)
+    if (requestId === findingDetailRequest && currentSession === session.value) findingDetail.value = detail
+  } catch (e: any) {
+    if (requestId === findingDetailRequest) error.value = e?.data?.message || 'No se pudo cargar el detalle.'
   }
 }
 async function changeStatus(f:any) {
@@ -434,6 +515,9 @@ watch(tab, load)
 </script>
 
 <style>
+.finding-detail { margin: 0 0 12px; padding: 12px 16px; background: var(--bg); border-radius: 8px; }
+.finding-detail dt { font-weight: 600; }
+.finding-detail dd { margin: 4px 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .report-download { color: var(--primary); font-weight: 600; white-space: nowrap; }
 .inventory-form { align-items: end; flex-wrap: wrap; }
 .inventory-form label { display: grid; gap: 5px; }
