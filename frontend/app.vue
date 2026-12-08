@@ -1,5 +1,17 @@
 <template>
-  <div class="app">
+  <main v-if="!session" class="login">
+    <form v-if="sessionReady" class="panel" @submit.prevent="login">
+      <h1>Acceso a GHOST KD</h1>
+      <label for="email">Correo</label>
+      <input id="email" v-model="credentials.email" type="email" autocomplete="username" required />
+      <label for="password">Contraseña</label>
+      <input id="password" v-model="credentials.password" type="password" autocomplete="current-password" required />
+      <button :disabled="signingIn">Iniciar sesión</button>
+      <p v-if="error" role="alert">{{ error }}</p>
+    </form>
+    <p v-else>Cargando sesión…</p>
+  </main>
+  <div v-else class="app">
     <aside class="sidebar">
       <div class="brand">
         <div class="logo">G</div>
@@ -9,19 +21,17 @@
         <a v-for="t in tabs" :key="t" :class="{active: tab===t}" @click="tab=t">{{ t }}</a>
       </nav>
       <div class="sidebar-bottom">
-        <label>Rol de demostración</label>
-        <select v-model="role" @change="load">
-          <option>VIEWER</option><option>ANALYST</option><option>ADMIN</option>
-        </select>
-        <small>Security. Visibility. Control.</small>
+        <small>{{ session.email }}</small>
+        <small>{{ session.roles.join(' · ') }}</small>
+        <button @click="logout">Cerrar sesión</button>
       </div>
     </aside>
     <main>
       <header>
-        <div><div class="eyebrow">SECURITY CENTER · {{ role }}</div><h1>{{ tab }}</h1><p>{{ subtitle }}</p></div>
-        <button v-if="tab==='Scans'" :disabled="!scanAsset || role === 'VIEWER'" @click="runScan">+ Nuevo análisis</button>
-        <button v-if="tab==='Assets'" :disabled="role === 'VIEWER'" @click="showAssetForm=!showAssetForm">+ Nuevo activo</button>
-        <button v-if="tab==='Reports'" :disabled="role === 'VIEWER'" @click="createReport">+ Registrar reporte</button>
+        <div><div class="eyebrow">SECURITY CENTER · {{ session.roles.join(' · ') }}</div><h1>{{ tab }}</h1><p>{{ subtitle }}</p></div>
+        <button v-if="tab==='Scans'" :disabled="!scanAsset || !canWrite" @click="runScan">+ Nuevo análisis</button>
+        <button v-if="tab==='Assets'" :disabled="!canWrite" @click="showAssetForm=!showAssetForm">+ Nuevo activo</button>
+        <button v-if="tab==='Reports'" :disabled="!canWrite" @click="createReport">+ Registrar reporte</button>
       </header>
 
       <div v-if="error" class="alert">{{ error }}</div>
@@ -46,7 +56,7 @@
             <div class="ai-row"><span>OpenAI</span><b>Preparado</b></div>
             <div class="ai-row"><span>Claude</span><b>Preparado</b></div>
             <div class="ai-row"><span>Risk Engine</span><b>Activo</b></div>
-            <button class="secondary" @click="analyzeFirst">Analizar primer finding</button>
+            <button v-if="canWrite" class="secondary" @click="analyzeFirst">Analizar primer finding</button>
             <small v-if="aiMsg">{{ aiMsg }}</small>
           </div>
         </div>
@@ -70,7 +80,7 @@
           <div><b>{{ f.title }}</b><small>{{ f.id }} · {{ f.asset || f.asset_id }} · score {{ f.riskScore }}</small></div>
           <div class="finding-right">
             <span :class="['badge', String(f.severity).toLowerCase()]">{{ f.severity }}</span>
-            <select v-model="f.status" :disabled="role === 'VIEWER'" @change="changeStatus(f)"><option v-for="s in statuses" :key="s" :value="s">{{ s }}</option></select>
+            <select v-model="f.status" :disabled="!canWrite" @change="changeStatus(f)"><option v-for="s in statuses" :key="s" :value="s">{{ s }}</option></select>
           </div>
         </div>
       </section>
@@ -79,7 +89,7 @@
         <div class="form">
           <select v-model="scanAsset"><option v-for="a in assets" :key="a.id" :value="a.id">{{ a.name }} ({{ a.id }})</option></select>
           <select v-model="scanType"><option>WEB</option><option>API</option><option>SAST</option><option>DAST</option></select>
-          <button :disabled="!scanAsset || role === 'VIEWER'" @click="runScan">Guardar solicitud</button>
+          <button :disabled="!scanAsset || !canWrite" @click="runScan">Guardar solicitud</button>
         </div>
         <div v-for="s in scans" :key="s.id" class="finding"><div><b>{{ s.id }}</b><small>{{ s.asset_id || s.assetId }} · {{ s.scan_type || s.type }} · {{ s.status }}</small></div></div>
       </section>
@@ -92,6 +102,19 @@
       <section v-if="tab==='Audit'" class="panel">
         <div v-for="(l,i) in auditLogs" :key="i" class="finding"><div><b>{{ l.action }}</b><small>{{ l.resource_type || '' }} {{ l.resource_id || l.resource || '' }} · {{ l.created_at || l.at }}</small></div></div>
         <small v-if="!auditLogs.length">Sin actividad registrada.</small>
+      </section>
+
+      <section v-if="tab==='Usuarios'" class="panel">
+        <div v-for="account in users" :key="account.id" class="finding">
+          <div><b>{{ account.email }}</b></div>
+          <form class="form" @submit.prevent="saveAccess(account)">
+            <label v-for="role in roleOptions" :key="role">
+              <input v-model="account.roles" type="checkbox" :value="role" :disabled="account.id === session.id" /> {{ role }}
+            </label>
+            <label><input v-model="account.active" type="checkbox" :disabled="account.id === session.id" /> Activa</label>
+            <button :disabled="account.id === session.id || !account.roles.length || savingAccess">Guardar acceso</button>
+          </form>
+        </div>
       </section>
 
       <section v-if="tab==='Intelligence'" class="panel">
@@ -109,9 +132,27 @@
 
 <script setup lang="ts">
 const api = () => '/api/v1'
-const tabs = ['Dashboard','Assets','Findings','Scans','Reports','Audit','Intelligence']
+type Session = { id: string; email: string; roles: string[] }
+type Account = Session & { active: boolean }
+const roleOptions = ['ADMIN', 'ANALYST', 'AUDITOR', 'VIEWER']
+const users = ref<Account[]>([])
+const savingAccess = ref(false)
+const session = ref<Session | null>(null)
+const sessionReady = ref(false)
+const signingIn = ref(false)
+const credentials = reactive({ email: '', password: '' })
+const canWrite = computed(() => session.value?.roles.includes('ANALYST') ?? false)
+const canReview = computed(() => canWrite.value || session.value?.roles.includes('AUDITOR'))
+const isAdmin = computed(() => session.value?.roles.includes('ADMIN'))
+const canAudit = computed(() => session.value?.roles.some(role => role === 'AUDITOR' || role === 'ADMIN'))
+const tabs = computed(() => [
+  'Dashboard', 'Assets', 'Findings',
+  ...(canReview.value ? ['Scans', 'Reports'] : []),
+  ...(canAudit.value ? ['Audit'] : []),
+  ...(isAdmin.value ? ['Usuarios'] : []),
+  ...(canWrite.value ? ['Intelligence'] : []),
+])
 const tab = ref('Dashboard')
-const role = ref('VIEWER')
 const error = ref('')
 const dashboard = ref<any>({})
 const assets = ref<any[]>([])
@@ -133,59 +174,130 @@ const subtitle = computed(() => ({
   Scans:'Registra solicitudes de análisis para tus activos.',
   Reports:'Consulta los registros de reportes.',
   Audit:'Trazabilidad de acciones sensibles.',
+  Usuarios:'Gestiona los roles y el acceso de las cuentas del equipo.',
   Intelligence:'IA que interpreta evidencia, no ejecuta comandos.'
 }[tab.value] ?? ''))
 
 const filteredFindings = computed(() => statusFilter.value ? findings.value.filter(f=>f.status===statusFilter.value) : findings.value)
-const headers = () => ({ 'x-role': role.value })
+async function request<T = any>(path: string, options: { method?: 'POST' | 'PATCH'; body?: object } = {}) {
+  const currentSession = session.value
+  try {
+    return await $fetch<T>(`${api()}/${path}`, { ...options, retry: 0, headers: { 'x-ghost-request': '1' } })
+  } catch (e: any) {
+    if (e.status === 401 && session.value === currentSession) session.value = null
+    throw e
+  }
+}
 
-async function load() {
+async function login() {
+  if (signingIn.value) return
+  signingIn.value = true
   error.value = ''
   try {
+    session.value = await request<Session>('auth/login', { method: 'POST', body: credentials })
+    tab.value = 'Dashboard'
+    await load()
+  } catch (e: any) {
+    error.value = e?.data?.message || 'No se pudo iniciar sesión.'
+  } finally {
+    credentials.password = ''
+    signingIn.value = false
+  }
+}
+
+async function logout() {
+  try {
+    await request('auth/logout', { method: 'POST' })
+    session.value = null
+    dashboard.value = {}; assets.value = []; findings.value = []
+    scans.value = []; reports.value = []; auditLogs.value = []; users.value = []
+    error.value = ''
+  } catch (e: any) {
+    error.value = e?.data?.message || 'No se pudo cerrar la sesión.'
+  }
+}
+
+async function load() {
+  const currentSession = session.value
+  if (!currentSession) return
+  error.value = ''
+  try {
+    if (tab.value === 'Usuarios' && isAdmin.value) {
+      const accounts = await request<Account[]>('users')
+      if (session.value === currentSession) users.value = accounts
+      return
+    }
     const [d,a,f,s,r,au] = await Promise.all([
-      $fetch(`${api()}/dashboard`, { headers: headers() }),
-      $fetch(`${api()}/assets`, { headers: headers() }),
-      $fetch(`${api()}/findings`, { headers: headers() }),
-      $fetch(`${api()}/scans`, { headers: headers() }),
-      $fetch(`${api()}/reports`, { headers: headers() }),
-      $fetch(`${api()}/audit`, { headers: headers() }),
+      request('dashboard'), request('assets'), request('findings'),
+      canReview.value ? request('scans') : [],
+      canReview.value ? request('reports') : [],
+      canAudit.value ? request('audit') : [],
     ])
+    if (session.value !== currentSession) return
     dashboard.value = d; assets.value = a as any[]; findings.value = f as any[]
     scans.value = s as any[]; reports.value = r as any[]; auditLogs.value = au as any[]
     if (findings.value[0]) aiFinding.value = findings.value[0].id
     if (!assets.value.some(asset => asset.id === scanAsset.value)) {
       scanAsset.value = assets.value[0]?.id ?? ''
     }
-  } catch (e:any) { error.value = 'No se pudo conectar al backend en ' + api() + '. ¿docker compose up --build?' }
+  } catch (e:any) { error.value = e?.data?.message || 'No se pudo cargar el panel.' }
+}
+async function saveAccess(account: Account) {
+  if (savingAccess.value) return
+  savingAccess.value = true
+  try {
+    await request(`users/${account.id}`, { method: 'PATCH', body: { active: account.active, roles: account.roles } })
+    await load()
+  } catch (e: any) {
+    await load()
+    error.value = e?.data?.message || 'No se pudo actualizar el acceso.'
+  } finally {
+    savingAccess.value = false
+  }
 }
 async function runScan() {
-  try { await $fetch(`${api()}/scans`, { method:'POST', headers: headers(), body:{ assetId: scanAsset.value, type: scanType.value } }); await load() }
-  catch(e:any){ error.value = e?.data?.message || 'Error al crear scan (¿rol ANALYST? Cambia el rol arriba).' }
+  try { await request(`scans`, { method:'POST', body:{ assetId: scanAsset.value, type: scanType.value } }); await load() }
+  catch(e:any){ error.value = e?.data?.message || 'No se pudo registrar la solicitud.' }
 }
 async function createAsset() {
-  try { await $fetch(`${api()}/assets`, { method:'POST', headers: headers(), body: newAsset.value }); showAssetForm.value=false; newAsset.value={name:'',type:'WEB',environment:'STAGING'}; await load() }
+  try { await request(`assets`, { method:'POST', body: newAsset.value }); showAssetForm.value=false; newAsset.value={name:'',type:'WEB',environment:'STAGING'}; await load() }
   catch(e:any){ error.value = e?.data?.message || 'Error al crear activo (requiere ANALYST).' }
 }
 async function changeStatus(f:any) {
-  try { await $fetch(`${api()}/findings/${f.id}/status`, { method:'PATCH', headers: headers(), body:{ status: f.status } }); await load() }
+  try { await request(`findings/${f.id}/status`, { method:'PATCH', body:{ status: f.status } }); await load() }
   catch(e:any){ await load(); error.value = e?.data?.message || 'No se pudo cambiar estado.' }
 }
 async function createReport() {
-  try { await $fetch(`${api()}/reports`, { method:'POST', headers: headers(), body:{ name:`Reporte ${new Date().toLocaleString()}`, format:'PDF' } }); await load() }
+  try { await request(`reports`, { method:'POST', body:{ name:`Reporte ${new Date().toLocaleString()}`, format:'PDF' } }); await load() }
   catch(e:any){ error.value = e?.data?.message || 'Error al crear reporte (requiere ANALYST).' }
 }
 async function analyzeFirst() {
   aiMsg.value = 'Enviando...'
   try {
-    const r:any = await $fetch(`${api()}/intelligence/analyze`, { method:'POST', headers: headers(), body:{ findingId: aiFinding.value || findings.value[0]?.id, provider: aiProvider.value } })
+    const r:any = await request(`intelligence/analyze`, { method:'POST', body:{ findingId: aiFinding.value || findings.value[0]?.id, provider: aiProvider.value } })
     aiMsg.value = JSON.stringify(r)
   } catch(e:any){ aiMsg.value = e?.data?.message || 'IA deshabilitada o sin key (ver .env AI_ENABLED).' }
 }
-onMounted(load)
+onMounted(async () => {
+  try {
+    session.value = await request<Session>('auth/session')
+    await load()
+  } catch (e: any) {
+    if (e.status !== 401) error.value = 'No se pudo comprobar la sesión.'
+  } finally {
+    sessionReady.value = true
+  }
+})
 watch(tab, load)
 </script>
 
 <style>
+.login { min-height: 100vh; display: grid; place-content: center; padding: 24px; }
+.login form { display: grid; gap: 12px; width: min(360px, 90vw); }
+.login h1 { margin: 0 0 8px; }
+.login input { padding: 10px; border: 1px solid var(--line); border-radius: 7px; }
+.sidebar-bottom button { margin-top: 10px; }
+
 :root {
   --bg: #F5F7FB; --surface: #FFFFFF; --ink: #0A2540; --muted: #5B6B82;
   --line: #E3E9F2; --primary: #155EEF; --primary-dark: #0B4DFF; --navy: #0A2540;
