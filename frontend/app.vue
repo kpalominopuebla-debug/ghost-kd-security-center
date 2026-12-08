@@ -29,7 +29,6 @@
     <main>
       <header>
         <div><div class="eyebrow">SECURITY CENTER · {{ session.roles.join(' · ') }}</div><h1>{{ tab }}</h1><p>{{ subtitle }}</p></div>
-        <button v-if="tab==='Scans'" :disabled="!scanAsset || !canWrite" @click="runScan">+ Nuevo análisis</button>
         <button v-if="tab==='Assets'" :disabled="!canWrite" @click="openAssetForm()">+ Nuevo activo</button>
         <button v-if="tab==='Reports'" :disabled="!canWrite || creatingReport" @click="createReport">+ Generar reporte JSON</button>
       </header>
@@ -50,15 +49,13 @@
             <div class="finding-right"><span :class="['badge', String(f.severity).toLowerCase()]">{{ f.severity }}</span><span class="status">{{ f.status }}</span></div>
           </div>
         </div>
-        <div class="panel"><div class="panel-head"><h2>GHOST KD Intelligence</h2><span>AI analysis</span></div>
-          <div class="ai"><div class="ai-icon">✦</div><h3>Análisis inteligente</h3>
-            <p>Correlaciona evidencia para priorizar. Requiere AI_ENABLED=true y API key.</p>
-            <div class="ai-row"><span>OpenAI</span><b>Preparado</b></div>
-            <div class="ai-row"><span>Claude</span><b>Preparado</b></div>
-            <div class="ai-row"><span>Risk Engine</span><b>Activo</b></div>
-            <button v-if="canWrite" class="secondary" @click="analyzeFirst">Analizar primer finding</button>
-            <small v-if="aiMsg">{{ aiMsg }}</small>
-          </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Trabajo pendiente</h2></div>
+          <dl class="workload">
+            <div><dt>Hallazgos vencidos</dt><dd>{{ dashboard.overdueFindings ?? '—' }}</dd></div>
+            <div><dt>Correcciones por verificar</dt><dd>{{ dashboard.awaitingVerification ?? '—' }}</dd></div>
+            <div><dt>Revisiones por atender</dt><dd>{{ dashboard.queuedReviews ?? '—' }}</dd></div>
+          </dl>
         </div>
       </section>
 
@@ -190,12 +187,30 @@
       </section>
 
       <section v-if="tab==='Scans'" class="panel">
-        <div class="form">
-          <select v-model="scanAsset"><option v-for="a in assets" :key="a.id" :value="a.id">{{ a.name }} ({{ a.id }})</option></select>
-          <select v-model="scanType"><option>WEB</option><option>API</option><option>SAST</option><option>DAST</option></select>
-          <button :disabled="!scanAsset || !canWrite" @click="runScan">Guardar solicitud</button>
+        <form v-if="canWrite" class="form" @submit.prevent="runScan">
+          <label>Activo <select v-model="scanAsset" aria-label="Activo de la revisión"><option v-for="a in assets" :key="a.id" :value="a.id">{{ a.name }}</option></select></label>
+          <label>Tipo <select v-model="scanType" aria-label="Tipo de revisión"><option>WEB</option><option>API</option><option>SAST</option><option>DAST</option></select></label>
+          <button :disabled="!scanAsset || savingReview">Guardar solicitud</button>
+        </form>
+        <p v-if="!scans.length">Aún no hay solicitudes de revisión.</p>
+        <div v-for="s in scans" :key="s.id">
+          <div class="finding">
+            <div><b>{{ s.asset_name || s.asset_id || s.assetId }}</b>
+              <small>{{ s.scan_type || s.type }} · {{ reviewStatuses[s.status] || s.status }}</small>
+              <small v-if="s.resolution_notes" class="inventory-scope">{{ s.resolution_notes }}</small>
+            </div>
+            <button v-if="canWrite && s.status === 'QUEUED'" type="button" class="secondary" @click="openReviewResolution(s.id)">Cerrar solicitud</button>
+          </div>
+          <form v-if="canWrite && reviewId === s.id && s.status === 'QUEUED'" class="form inventory-form" @submit.prevent="resolveReview">
+            <label>Resultado <select v-model="reviewForm.status" aria-label="Resultado de la revisión" required>
+              <option value="" disabled>Selecciona un resultado</option>
+              <option value="COMPLETED">Completada</option><option value="CANCELLED">Cancelada</option>
+            </select></label>
+            <label class="scope-field">Observaciones de la revisión <textarea v-model="reviewForm.notes" maxlength="4000" rows="3" required></textarea></label>
+            <button :disabled="savingReview">Guardar cierre</button>
+            <button type="button" class="secondary" @click="reviewId = ''">Cancelar</button>
+          </form>
         </div>
-        <div v-for="s in scans" :key="s.id" class="finding"><div><b>{{ s.id }}</b><small>{{ s.asset_id || s.assetId }} · {{ s.scan_type || s.type }} · {{ s.status }}</small></div></div>
       </section>
 
       <section v-if="tab==='Reports'" class="panel">
@@ -227,15 +242,6 @@
         </div>
       </section>
 
-      <section v-if="tab==='Intelligence'" class="panel">
-        <p>Envía un finding al motor IA (requiere backend con AI_ENABLED=true).</p>
-        <div class="form">
-          <select v-model="aiFinding"><option v-for="f in findings" :key="f.id" :value="f.id">{{ f.id }} — {{ f.title }}</option></select>
-          <select v-model="aiProvider"><option value="openai">OpenAI</option><option value="claude">Claude</option></select>
-          <button @click="analyzeFirst">Analizar</button>
-        </div>
-        <small v-if="aiMsg">{{ aiMsg }}</small>
-      </section>
     </main>
   </div>
 </template>
@@ -260,7 +266,6 @@ const tabs = computed(() => [
   ...(canReview.value ? ['Scans', 'Reports'] : []),
   ...(canAudit.value ? ['Audit'] : []),
   ...(isAdmin.value ? ['Usuarios'] : []),
-  ...(canWrite.value ? ['Intelligence'] : []),
 ])
 const tab = ref('Dashboard')
 const error = ref('')
@@ -310,17 +315,19 @@ const editAssetId = ref('')
 const savingAsset = ref(false)
 const assetForm = reactive({ name: '', type: 'WEB', environment: 'STAGING', url: '', owner: '', authorizedScope: '' })
 const scanAsset = ref(''); const scanType = ref('WEB')
-const aiFinding = ref(''); const aiProvider = ref('openai'); const aiMsg = ref('')
+const reviewId = ref('')
+const reviewForm = reactive({ status: '', notes: '' })
+const savingReview = ref(false)
+const reviewStatuses: Record<string, string> = { QUEUED: 'Pendiente', COMPLETED: 'Completada', CANCELLED: 'Cancelada' }
 
 const subtitle = computed(() => ({
   Dashboard:'Estado general de seguridad de tus activos.',
   Assets:'Inventario de activos monitorizados.',
   Findings:'Ciclo de vida: NEW → CONFIRMED → IN_PROGRESS → FIXED → RETEST → RESOLVED.',
-  Scans:'Registra solicitudes de análisis para tus activos.',
+  Scans:'Gestiona solicitudes de revisión manual de los activos.',
   Reports:'Consulta y descarga las instantáneas del inventario y los hallazgos.',
   Audit:'Trazabilidad de acciones sensibles.',
   Usuarios:'Gestiona los roles y el acceso de las cuentas del equipo.',
-  Intelligence:'IA que interpreta evidencia, no ejecuta comandos.'
 }[tab.value] ?? ''))
 
 const filteredFindings = computed(() => findings.value.filter(f =>
@@ -390,7 +397,6 @@ async function load() {
     if (tls) certificates.value = Object.fromEntries(tls.map(item => [item.assetId, item]))
     dashboard.value = d; assets.value = a as Asset[]; findings.value = f as any[]
     scans.value = s as any[]; reports.value = r; auditLogs.value = au as any[]
-    if (findings.value[0]) aiFinding.value = findings.value[0].id
     if (!assets.value.some(asset => asset.id === scanAsset.value)) {
       scanAsset.value = assets.value[0]?.id ?? ''
     }
@@ -410,8 +416,38 @@ async function saveAccess(account: Account) {
   }
 }
 async function runScan() {
-  try { await request(`scans`, { method:'POST', body:{ assetId: scanAsset.value, type: scanType.value } }); await load() }
-  catch(e:any){ error.value = e?.data?.message || 'No se pudo registrar la solicitud.' }
+  if (!scanAsset.value || savingReview.value) return
+  savingReview.value = true
+  try {
+    await request('scans', { method: 'POST', body: { assetId: scanAsset.value, type: scanType.value } })
+    await load()
+  } catch (e: any) {
+    error.value = e?.data?.message || 'No se pudo registrar la solicitud.'
+  } finally {
+    savingReview.value = false
+  }
+}
+
+function openReviewResolution(id: string) {
+  error.value = ''
+  reviewId.value = id
+  reviewForm.status = ''
+  reviewForm.notes = ''
+}
+
+async function resolveReview() {
+  if (!reviewId.value || savingReview.value) return
+  savingReview.value = true
+  try {
+    await request(`scans/${reviewId.value}/resolution`, { method: 'PATCH', body: { ...reviewForm } })
+    reviewId.value = ''
+    await load()
+  } catch (e: any) {
+    await load()
+    error.value = e?.data?.message || 'No se pudo cerrar la solicitud.'
+  } finally {
+    savingReview.value = false
+  }
 }
 function certificateDate(value: string) {
   return new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(value))
@@ -593,13 +629,6 @@ async function createReport() {
     creatingReport.value = false
   }
 }
-async function analyzeFirst() {
-  aiMsg.value = 'Enviando...'
-  try {
-    const r:any = await request(`intelligence/analyze`, { method:'POST', body:{ findingId: aiFinding.value || findings.value[0]?.id, provider: aiProvider.value } })
-    aiMsg.value = JSON.stringify(r)
-  } catch(e:any){ aiMsg.value = e?.data?.message || 'IA deshabilitada o sin key (ver .env AI_ENABLED).' }
-}
 onMounted(async () => {
   try {
     session.value = await request<Session>('auth/session')
@@ -614,6 +643,9 @@ watch(tab, load)
 </script>
 
 <style>
+.workload { margin: 0; }
+.workload > div { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.workload dd { margin: 0; font-weight: 700; }
 .finding-overdue { color: var(--red, #b42318); font-weight: 700; }
 .finding-detail { margin: 0 0 12px; padding: 12px 16px; background: var(--bg); border-radius: 8px; }
 .finding-verifications li p { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -668,6 +700,5 @@ button.secondary { background:#EAF0FE; color:var(--primary); margin-top:12px; bo
 .finding-right{display:flex;align-items:center;gap:10px;} .finding-right select{background:#f2f4f7;border:1px solid #e4e7ec;border-radius:8px;padding:6px;}
 .badge{font-size:11px;font-weight:700;border-radius:999px;padding:5px 9px;background:#eef2ff;} .badge.high{background:#fff0e6;color:#b54708;} .badge.medium{background:#fffaeb;color:#b54708;} .badge.low{background:#ecfdf3;color:#027a48;} .badge.critical{background:#fef3f2;color:#b42318;}
 .status{font-size:11px;color:#667085;} .form{display:flex;gap:10px;margin-bottom:14px;flex-wrap:wrap;} .form input,.form select{border:1px solid #e4e7ec;border-radius:8px;padding:10px;} 
-.ai{background:#f8fafc;border:1px solid #eef2f6;border-radius:10px;padding:18px;} .ai-icon{width:34px;height:34px;display:grid;place-items:center;background:#e0eaff;color:#155eef;border-radius:9px;} .ai h3{margin:12px 0 6px;} .ai p{color:#667085;font-size:13px;} .ai-row{display:flex;justify-content:space-between;padding:10px 0;border-top:1px solid #e4e7ec;font-size:13px;} .ai-row b{color:#027a48;}
 @media(max-width:900px){.sidebar{display:none;}main{padding:22px;}.cards{grid-template-columns:repeat(2,1fr);}.grid{grid-template-columns:1fr;}}
 </style>

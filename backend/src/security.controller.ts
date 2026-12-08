@@ -96,14 +96,25 @@ export class SecurityController {
   @Get('dashboard')
   async dashboard() {
     const pool = getPool();
-    const [assets, findings] = pool
+    const [assets, findings, workload] = pool
       ? await Promise.all([
           pool.query('SELECT COUNT(*)::int AS c FROM assets WHERE active IS DISTINCT FROM FALSE').then(({ rows }) => rows[0].c as number),
           pool.query<{ severity: string; status: string; count: number }>(
             'SELECT severity, status, COUNT(*)::int AS count FROM findings GROUP BY severity, status',
           ).then(({ rows }) => rows),
+          pool.query(`SELECT
+            (SELECT COUNT(*)::int FROM findings
+             WHERE due_date < (NOW() AT TIME ZONE 'UTC')::date
+             AND status NOT IN ('RESOLVED', 'FALSE_POSITIVE', 'ACCEPTED_RISK')) AS "overdueFindings",
+            (SELECT COUNT(*)::int FROM findings WHERE status IN ('FIXED', 'RETEST')) AS "awaitingVerification",
+            (SELECT COUNT(*)::int FROM scans WHERE status = 'QUEUED') AS "queuedReviews"`)
+            .then(({ rows }) => rows[0] as { overdueFindings: number; awaitingVerification: number; queuedReviews: number }),
         ])
-      : [memAssets.length, memFindings.map((finding) => ({ ...finding, count: 1 }))];
+      : [memAssets.length, memFindings.map((finding) => ({ ...finding, count: 1 })), {
+          overdueFindings: 0,
+          awaitingVerification: memFindings.filter(item => ['FIXED', 'RETEST'].includes(item.status)).length,
+          queuedReviews: memScans.filter(item => item.status === 'QUEUED').length,
+        }];
 
     let openFindings = 0;
     const counts = new Map<string, number>();
@@ -118,7 +129,7 @@ export class SecurityController {
     const medium = counts.get('MEDIUM') ?? 0;
     const low = counts.get('LOW') ?? 0;
     const score = Math.max(0, 100 - critical * 15 - high * 8 - medium * 3 - low);
-    return { score, assets, openFindings, critical, high, medium, low, source: pool ? 'db' : 'memory' };
+    return { score, assets, openFindings, critical, high, medium, low, ...workload, source: pool ? 'db' : 'memory' };
   }
 
   @Get('assets')
@@ -372,7 +383,9 @@ export class SecurityController {
   @Get('scans')
   async listScans() {
     if (isDbReady() && getPool()) {
-      const { rows } = await getPool()!.query('SELECT * FROM scans ORDER BY created_at DESC LIMIT 50');
+      const { rows } = await getPool()!.query(
+        'SELECT s.*, a.name AS asset_name FROM scans s LEFT JOIN assets a ON a.id = s.asset_id ORDER BY s.created_at DESC, s.id LIMIT 50',
+      );
       return rows;
     }
     return memScans;
@@ -399,6 +412,41 @@ export class SecurityController {
     memScans.unshift(s);
     memAudit.unshift({ action: 'scan.create', resource: s.id, at: s.createdAt });
     return s;
+  }
+
+  @Roles('ANALYST')
+  @Patch('scans/:id/resolution')
+  async resolveReview(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() body: { status?: unknown; notes?: unknown },
+    @Req() req: SessionRequest,
+  ) {
+    const status = body?.status;
+    if (status !== 'COMPLETED' && status !== 'CANCELLED') {
+      throw new BadRequestException('Selecciona un resultado válido');
+    }
+    const notes = boundedText(body.notes, 'Observaciones', 4000);
+    if (!notes) throw new BadRequestException('Registra las observaciones de la revisión');
+    const pool = getPool();
+    if (!pool) throw new ServiceUnavailableException('La revisión requiere PostgreSQL');
+    const { rows: [result] } = await pool.query(
+      `WITH target AS (
+         SELECT id, status FROM scans WHERE id = $1 FOR UPDATE
+       ), changed AS (
+         UPDATE scans s SET status = $2::varchar, resolution_notes = $3, finished_at = NOW()
+         FROM target t WHERE s.id = t.id AND t.status = 'QUEUED'
+         RETURNING s.*
+       ), logged AS (
+         INSERT INTO audit_logs(actor_id, action, resource_type, resource_id, metadata)
+         SELECT $4, 'scan.resolution', 'scan', id::text, jsonb_build_object('status', status)
+         FROM changed
+       )
+       SELECT EXISTS(SELECT 1 FROM target) AS found, (SELECT to_jsonb(c) FROM changed c) AS review`,
+      [id, status, notes, req.identity?.id],
+    );
+    if (!result.found) throw new NotFoundException('La solicitud no existe');
+    if (!result.review) throw new ConflictException('La solicitud ya está cerrada');
+    return result.review;
   }
 
   @Roles('ADMIN', 'AUDITOR')

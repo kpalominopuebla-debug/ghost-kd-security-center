@@ -2,7 +2,7 @@
 
 Security. Visibility. Control.
 
-GHOST KD es un security-center fundacional: frontend **Nuxt 3 + Quasar**, backend **NestJS**, **PostgreSQL**, **Docker Compose**, permisos por sesión, assets, scans, findings, risk scoring, audit logs, reports, QA e integración IA (OpenAI / Claude).
+GHOST KD es un security-center fundacional: frontend **Nuxt 3 + Quasar**, backend **NestJS**, **PostgreSQL**, **Docker Compose**, permisos por sesión, assets, scans, findings, risk scoring, audit logs, reports y verificación de correcciones.
 
 ## Requisitos
 - Docker Desktop + Docker Compose
@@ -17,7 +17,7 @@ GHOST KD es un security-center fundacional: frontend **Nuxt 3 + Quasar**, backen
 
 El navegador usa `/api/v1` desde el mismo origen del panel. Nuxt reenvía las solicitudes a NestJS. En Docker, PostgreSQL inicia el esquema desde `db/schema.sql` cuando el volumen es nuevo. Si usas una base externa, aplica el esquema antes de iniciar el backend. El backend aplica la migración de acceso al arrancar, también sobre volúmenes existentes. El inicio de sesión requiere PostgreSQL.
 
-Los análisis se registran como solicitudes en cola. La llamada a proveedores de IA queda pendiente.
+Las solicitudes de revisión se gestionan manualmente. La ejecución automática de escaneos y la conexión con proveedores de IA quedan pendientes.
 
 ## Cuentas y roles
 
@@ -62,6 +62,10 @@ El analista puede registrar en **Findings** la persona o el equipo responsable y
 
 En **Findings**, abre el detalle de un hallazgo en `FIXED` o `RETEST` para registrar un resultado con observaciones. Un resultado satisfactorio mueve el hallazgo a `RESOLVED`. Una corrección insuficiente lo devuelve a `IN_PROGRESS`. Se guardan el resultado, la persona que lo verificó, la fecha y el cambio de estado. Analistas y auditores pueden consultar las verificaciones. Los reportes nuevos incluyen el resultado y la fecha de cada verificación.
 
+## Solicitudes de revisión
+
+En **Scans**, un analista puede registrar una solicitud para un activo y cerrarla como completada o cancelada con observaciones. El panel muestra las revisiones pendientes, las correcciones por verificar y los hallazgos vencidos. El cierre de una solicitud queda registrado en auditoría.
+
 ## Reportes
 
 En **Reports**, un analista puede generar un archivo JSON con una instantánea del inventario, los hallazgos y los metadatos TLS. Los analistas y auditores pueden descargar el archivo guardado. Los cambios posteriores se reflejan al generar otro reporte. Los registros anteriores sin archivo siguen visibles. La exportación disponible es JSON.
@@ -72,7 +76,7 @@ En **Reports**, un analista puede generar un archivo JSON con una instantánea d
 - `POST /auth/login`, `GET /auth/session`, `POST /auth/logout` — inicio, consulta y cierre de sesión.
 - `GET /dashboard`, `GET /assets`, `GET /findings`, `GET /certificates`, `GET /meta` — acceso autenticado.
 - `GET /findings/:id`, `GET /scans`, `GET /reports`, `GET /reports/:id/download`, `GET /qa/:findingId` — analista o auditor.
-- `POST /assets`, `POST /assets/:id/findings`, `POST /qa/:findingId`, `POST /assets/:id/certificate`, `PATCH /assets/:id/inventory`, `PATCH /findings/:id/follow-up`, `PATCH /findings/:id/status`, `POST /scans`, `POST /reports`, `POST /intelligence/analyze` — analista.
+- `POST /assets`, `POST /assets/:id/findings`, `POST /qa/:findingId`, `POST /assets/:id/certificate`, `PATCH /assets/:id/inventory`, `PATCH /findings/:id/follow-up`, `PATCH /findings/:id/status`, `POST /scans`, `PATCH /scans/:id/resolution`, `POST /reports`, `POST /intelligence/analyze` — analista.
 - `GET /audit` — administrador o auditor.
 - `GET /users`, `PATCH /users/:id` — administrador.
 
