@@ -8,9 +8,11 @@ async function bootstrap() {
   await initDb();
   const app = await NestFactory.create(AppModule);
   app.setGlobalPrefix('api/v1');
-  app.enableCors();
   app.useGlobalGuards(new RolesGuard(new Reflector()));
   await app.listen(process.env.PORT || 3001);
   console.log(`GHOST KD backend en puerto ${process.env.PORT || 3001}`);
 }
-bootstrap();
+bootstrap().catch((error: Error) => {
+  console.error('GHOST KD no pudo iniciar:', error.message);
+  process.exitCode = 1;
+});

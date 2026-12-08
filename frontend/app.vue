@@ -9,7 +9,7 @@
         <a v-for="t in tabs" :key="t" :class="{active: tab===t}" @click="tab=t">{{ t }}</a>
       </nav>
       <div class="sidebar-bottom">
-        <label>Rol (RBAC)</label>
+        <label>Rol de demostración</label>
         <select v-model="role" @change="load">
           <option>VIEWER</option><option>ANALYST</option><option>ADMIN</option>
         </select>
@@ -19,9 +19,9 @@
     <main>
       <header>
         <div><div class="eyebrow">SECURITY CENTER · {{ role }}</div><h1>{{ tab }}</h1><p>{{ subtitle }}</p></div>
-        <button v-if="tab==='Scans'" @click="runScan">+ Nuevo análisis</button>
-        <button v-if="tab==='Assets'" @click="showAssetForm=!showAssetForm">+ Nuevo activo</button>
-        <button v-if="tab==='Reports'" @click="createReport">+ Generar reporte</button>
+        <button v-if="tab==='Scans'" :disabled="!scanAsset || role === 'VIEWER'" @click="runScan">+ Nuevo análisis</button>
+        <button v-if="tab==='Assets'" :disabled="role === 'VIEWER'" @click="showAssetForm=!showAssetForm">+ Nuevo activo</button>
+        <button v-if="tab==='Reports'" :disabled="role === 'VIEWER'" @click="createReport">+ Registrar reporte</button>
       </header>
 
       <div v-if="error" class="alert">{{ error }}</div>
@@ -70,7 +70,7 @@
           <div><b>{{ f.title }}</b><small>{{ f.id }} · {{ f.asset || f.asset_id }} · score {{ f.riskScore }}</small></div>
           <div class="finding-right">
             <span :class="['badge', String(f.severity).toLowerCase()]">{{ f.severity }}</span>
-            <select v-model="f.status" @change="changeStatus(f)"><option v-for="s in statuses" :key="s" :value="s">{{ s }}</option></select>
+            <select v-model="f.status" :disabled="role === 'VIEWER'" @change="changeStatus(f)"><option v-for="s in statuses" :key="s" :value="s">{{ s }}</option></select>
           </div>
         </div>
       </section>
@@ -79,14 +79,14 @@
         <div class="form">
           <select v-model="scanAsset"><option v-for="a in assets" :key="a.id" :value="a.id">{{ a.name }} ({{ a.id }})</option></select>
           <select v-model="scanType"><option>WEB</option><option>API</option><option>SAST</option><option>DAST</option></select>
-          <button @click="runScan">Lanzar scan</button>
+          <button :disabled="!scanAsset || role === 'VIEWER'" @click="runScan">Guardar solicitud</button>
         </div>
         <div v-for="s in scans" :key="s.id" class="finding"><div><b>{{ s.id }}</b><small>{{ s.asset_id || s.assetId }} · {{ s.scan_type || s.type }} · {{ s.status }}</small></div></div>
       </section>
 
       <section v-if="tab==='Reports'" class="panel">
         <div v-for="r in reports" :key="r.id" class="finding"><div><b>{{ r.name }}</b><small>{{ r.id }} · {{ r.format }} · {{ r.status }}</small></div></div>
-        <small v-if="!reports.length">Sin reportes. Pulsa “Generar reporte”.</small>
+        <small v-if="!reports.length">Sin reportes. Pulsa “Registrar reporte”.</small>
       </section>
 
       <section v-if="tab==='Audit'" class="panel">
@@ -108,8 +108,7 @@
 </template>
 
 <script setup lang="ts">
-const config = useRuntimeConfig()
-const api = () => config.public.apiBase as string
+const api = () => '/api/v1'
 const tabs = ['Dashboard','Assets','Findings','Scans','Reports','Audit','Intelligence']
 const tab = ref('Dashboard')
 const role = ref('VIEWER')
@@ -124,15 +123,15 @@ const statuses = ['NEW','CONFIRMED','IN_PROGRESS','FIXED','RETEST','RESOLVED','F
 const statusFilter = ref('')
 const showAssetForm = ref(false)
 const newAsset = ref({ name:'', type:'WEB', environment:'STAGING' })
-const scanAsset = ref('AST-001'); const scanType = ref('WEB')
+const scanAsset = ref(''); const scanType = ref('WEB')
 const aiFinding = ref(''); const aiProvider = ref('openai'); const aiMsg = ref('')
 
 const subtitle = computed(() => ({
   Dashboard:'Estado general de seguridad de tus activos.',
   Assets:'Inventario de activos monitorizados.',
   Findings:'Ciclo de vida: NEW → CONFIRMED → IN_PROGRESS → FIXED → RETEST → RESOLVED.',
-  Scans:'Lanza análisis solo contra activos autorizados.',
-  Reports:'Genera evidencia en PDF/CSV/JSON.',
+  Scans:'Registra solicitudes de análisis para tus activos.',
+  Reports:'Consulta los registros de reportes.',
   Audit:'Trazabilidad de acciones sensibles.',
   Intelligence:'IA que interpreta evidencia, no ejecuta comandos.'
 }[tab.value] ?? ''))
@@ -154,7 +153,9 @@ async function load() {
     dashboard.value = d; assets.value = a as any[]; findings.value = f as any[]
     scans.value = s as any[]; reports.value = r as any[]; auditLogs.value = au as any[]
     if (findings.value[0]) aiFinding.value = findings.value[0].id
-    if (assets.value[0]) scanAsset.value = assets.value[0].id
+    if (!assets.value.some(asset => asset.id === scanAsset.value)) {
+      scanAsset.value = assets.value[0]?.id ?? ''
+    }
   } catch (e:any) { error.value = 'No se pudo conectar al backend en ' + api() + '. ¿docker compose up --build?' }
 }
 async function runScan() {
@@ -167,7 +168,7 @@ async function createAsset() {
 }
 async function changeStatus(f:any) {
   try { await $fetch(`${api()}/findings/${f.id}/status`, { method:'PATCH', headers: headers(), body:{ status: f.status } }); await load() }
-  catch(e:any){ error.value = e?.data?.message || 'No se pudo cambiar estado.'; await load() }
+  catch(e:any){ await load(); error.value = e?.data?.message || 'No se pudo cambiar estado.' }
 }
 async function createReport() {
   try { await $fetch(`${api()}/reports`, { method:'POST', headers: headers(), body:{ name:`Reporte ${new Date().toLocaleString()}`, format:'PDF' } }); await load() }

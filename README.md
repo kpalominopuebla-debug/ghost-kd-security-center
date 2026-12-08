@@ -15,7 +15,9 @@ GHOST KD es un security-center fundacional: frontend **Nuxt 3 + Quasar**, backen
 4. Backend: http://localhost:3001/api/v1/health — Meta: http://localhost:3001/api/v1/meta
 5. PostgreSQL: localhost:5432
 
-La IA está desactivada hasta configurar keys (`AI_ENABLED=true` + `OPENAI_API_KEY` o `ANTHROPIC_API_KEY`).
+El navegador usa `/api/v1` desde el mismo origen del panel. Nuxt reenvía las solicitudes a NestJS. En Docker, PostgreSQL inicia el esquema desde `db/schema.sql` cuando el volumen es nuevo. Si usas una base externa, aplica el esquema antes de iniciar el backend. Si omites `DATABASE_URL` y `PGHOST` al iniciar NestJS fuera de Docker, se activa el modo de demostración en memoria.
+
+El modo de demostración está pensado para uso local con datos de prueba. Los análisis se registran como solicitudes en cola y los reportes como registros. La llamada a proveedores de IA queda pendiente.
 
 ## API principal (prefijo `/api/v1`)
 - `GET /dashboard` — score, conteos (fuente `db` o `memory`)
@@ -28,18 +30,19 @@ La IA está desactivada hasta configurar keys (`AI_ENABLED=true` + `OPENAI_API_K
 - `POST /intelligence/analyze` (ANALYST) — `{ findingId, provider: openai|claude }`
 - `GET /meta` — severidades, estados, ciclo de vida
 
-RBAC: envía `x-role: ADMIN|ANALYST|VIEWER` (sin header = VIEWER). Escritura requiere ANALYST+.
+RBAC de demostración: envía `x-role: ADMIN|ANALYST|VIEWER` (sin header = VIEWER). Escritura requiere ANALYST+.
 
 Estados: `NEW → CONFIRMED → IN_PROGRESS → FIXED → RETEST → RESOLVED` (alt: `FALSE_POSITIVE`, `ACCEPTED_RISK`).
 
 ## Desarrollo local (sin Docker)
 ```bash
 # Backend
-cd backend && npm install --include=dev && npm run build && npm test
-DATABASE_URL=postgresql://ghost_kd:change_me@localhost:5432/ghost_kd npm start
+cd backend && npm ci --include=dev && npm test
+# Modo demo. Para usar PostgreSQL, configura DATABASE_URL antes de iniciar.
+npm start
 
 # Frontend
-cd frontend && npm install && npm run dev
+cd frontend && npm ci && npm run dev
 ```
 
 ## OpenCode

@@ -6,8 +6,6 @@ dist/
 *.log
 .DS_Store
 
-# No publicar todavia: contiene la configuracion de la base de datos
-backend/src/database.ts
 # Archivos generados por Nuxt
 .nuxt/
 .output/
