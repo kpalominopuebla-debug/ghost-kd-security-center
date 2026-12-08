@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  ConflictException,
   Get,
   NotFoundException,
   Param,
@@ -406,11 +407,61 @@ export class SecurityController {
     return snapshot;
   }
 
+  @Roles('ANALYST')
+  @Post('qa/:findingId')
+  async recordVerification(
+    @Param('findingId', new ParseUUIDPipe()) findingId: string,
+    @Body() body: { result?: unknown; notes?: unknown },
+    @Req() req: SessionRequest,
+  ) {
+    const result = body?.result;
+    if (result !== 'PASSED' && result !== 'FAILED') {
+      throw new BadRequestException('Selecciona un resultado válido');
+    }
+    const notes = boundedText(body.notes, 'Observaciones', 4000);
+    if (!notes) throw new BadRequestException('Describe qué comprobaste');
+
+    const pool = getPool();
+    if (!pool) throw new ServiceUnavailableException('La verificación requiere PostgreSQL');
+    const actor = req.identity?.id;
+    const newStatus = result === 'PASSED' ? 'RESOLVED' : 'IN_PROGRESS';
+
+    const { rows: [outcome] } = await pool.query(
+      `WITH target AS (
+         SELECT id, status FROM findings WHERE id = $1 FOR UPDATE
+       ), changed AS (
+         UPDATE findings f SET status = $2::varchar, updated_at = NOW()
+         FROM target t WHERE f.id = t.id AND t.status IN ('FIXED', 'RETEST')
+         RETURNING f.id, t.status AS old_status, f.status AS new_status
+       ), verified AS (
+         INSERT INTO qa_tests(id, finding_id, title, status, notes, verified_by, verified_at)
+         SELECT $3, id, 'Verificación de corrección', $4, $5, $6::uuid, NOW() FROM changed
+         RETURNING *
+       ), history AS (
+         INSERT INTO finding_status_history(finding_id, old_status, new_status, changed_by)
+         SELECT id, old_status, new_status, $6::uuid FROM changed
+       ), logged AS (
+         INSERT INTO audit_logs(actor_id, action, resource_type, resource_id, metadata)
+         SELECT $6::uuid, 'finding.verification', 'finding', c.id::text,
+           jsonb_build_object('verificationId', v.id, 'result', v.status, 'from', c.old_status, 'to', c.new_status)
+         FROM changed c JOIN verified v ON v.finding_id = c.id
+       )
+       SELECT EXISTS(SELECT 1 FROM target) AS found,
+         (SELECT to_jsonb(v) FROM verified v) AS verification`,
+      [findingId, newStatus, randomUUID(), result, notes, actor],
+    );
+    if (!outcome.found) throw new NotFoundException('El hallazgo no existe');
+    if (!outcome.verification) {
+      throw new ConflictException('El hallazgo debe estar en FIXED o RETEST para verificarlo');
+    }
+    return { ...outcome.verification, findingStatus: newStatus };
+  }
+
   @Roles('ANALYST', 'AUDITOR')
   @Get('qa/:findingId')
   async getQa(@Param('findingId') findingId: string) {
     if (isDbReady() && getPool()) {
-      const { rows } = await getPool()!.query('SELECT * FROM qa_tests WHERE finding_id = $1 ORDER BY created_at DESC', [findingId]);
+      const { rows } = await getPool()!.query('SELECT * FROM qa_tests WHERE finding_id = $1 ORDER BY created_at DESC, id DESC', [findingId]);
       return rows;
     }
     // Plantilla QA generada para modo memoria
