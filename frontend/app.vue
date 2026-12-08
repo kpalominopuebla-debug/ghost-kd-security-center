@@ -31,7 +31,7 @@
         <div><div class="eyebrow">SECURITY CENTER · {{ session.roles.join(' · ') }}</div><h1>{{ tab }}</h1><p>{{ subtitle }}</p></div>
         <button v-if="tab==='Scans'" :disabled="!scanAsset || !canWrite" @click="runScan">+ Nuevo análisis</button>
         <button v-if="tab==='Assets'" :disabled="!canWrite" @click="openAssetForm()">+ Nuevo activo</button>
-        <button v-if="tab==='Reports'" :disabled="!canWrite" @click="createReport">+ Registrar reporte</button>
+        <button v-if="tab==='Reports'" :disabled="!canWrite || creatingReport" @click="createReport">+ Generar reporte JSON</button>
       </header>
 
       <div v-if="error" class="alert">{{ error }}</div>
@@ -136,8 +136,14 @@
       </section>
 
       <section v-if="tab==='Reports'" class="panel">
-        <div v-for="r in reports" :key="r.id" class="finding"><div><b>{{ r.name }}</b><small>{{ r.id }} · {{ r.format }} · {{ r.status }}</small></div></div>
-        <small v-if="!reports.length">Sin reportes. Pulsa “Registrar reporte”.</small>
+        <div v-for="r in reports" :key="r.id" class="finding">
+          <div>
+            <b>{{ r.name }}</b><small>{{ r.format }} · {{ r.downloadable ? 'Disponible' : 'Sin archivo' }}</small>
+            <small v-if="r.created_at">{{ new Date(r.created_at).toLocaleString() }}</small>
+          </div>
+          <a v-if="r.downloadable" class="report-download" :href="`/api/v1/reports/${r.id}/download`" download>Descargar JSON</a>
+        </div>
+        <p v-if="!reports.length">Aún no hay reportes.</p>
       </section>
 
       <section v-if="tab==='Audit'" class="panel">
@@ -215,7 +221,9 @@ const savingCertificate = ref(false)
 const assets = ref<Asset[]>([])
 const findings = ref<any[]>([])
 const scans = ref<any[]>([])
-const reports = ref<any[]>([])
+type Report = { id: string; name: string; format: string; created_at?: string; downloadable: boolean }
+const reports = ref<Report[]>([])
+const creatingReport = ref(false)
 const auditLogs = ref<any[]>([])
 const statuses = ['NEW','CONFIRMED','IN_PROGRESS','FIXED','RETEST','RESOLVED','FALSE_POSITIVE','ACCEPTED_RISK']
 const statusFilter = ref('')
@@ -231,7 +239,7 @@ const subtitle = computed(() => ({
   Assets:'Inventario de activos monitorizados.',
   Findings:'Ciclo de vida: NEW → CONFIRMED → IN_PROGRESS → FIXED → RETEST → RESOLVED.',
   Scans:'Registra solicitudes de análisis para tus activos.',
-  Reports:'Consulta los registros de reportes.',
+  Reports:'Consulta y descarga las instantáneas del inventario y los hallazgos.',
   Audit:'Trazabilidad de acciones sensibles.',
   Usuarios:'Gestiona los roles y el acceso de las cuentas del equipo.',
   Intelligence:'IA que interpreta evidencia, no ejecuta comandos.'
@@ -291,14 +299,14 @@ async function load() {
     const [d,a,f,s,r,au,tls] = await Promise.all([
       request('dashboard'), request('assets'), request('findings'),
       canReview.value ? request('scans') : [],
-      canReview.value ? request('reports') : [],
+      canReview.value ? request<Report[]>('reports') : [],
       canAudit.value ? request('audit') : [],
       tab.value === 'Assets' ? request<CertificateEvidence[]>('certificates') : null,
     ])
     if (session.value !== currentSession) return
     if (tls) certificates.value = Object.fromEntries(tls.map(item => [item.assetId, item]))
     dashboard.value = d; assets.value = a as Asset[]; findings.value = f as any[]
-    scans.value = s as any[]; reports.value = r as any[]; auditLogs.value = au as any[]
+    scans.value = s as any[]; reports.value = r; auditLogs.value = au as any[]
     if (findings.value[0]) aiFinding.value = findings.value[0].id
     if (!assets.value.some(asset => asset.id === scanAsset.value)) {
       scanAsset.value = assets.value[0]?.id ?? ''
@@ -393,8 +401,17 @@ async function changeStatus(f:any) {
   catch(e:any){ await load(); error.value = e?.data?.message || 'No se pudo cambiar estado.' }
 }
 async function createReport() {
-  try { await request(`reports`, { method:'POST', body:{ name:`Reporte ${new Date().toLocaleString()}`, format:'PDF' } }); await load() }
-  catch(e:any){ error.value = e?.data?.message || 'Error al crear reporte (requiere ANALYST).' }
+  if (creatingReport.value) return
+  creatingReport.value = true
+  error.value = ''
+  try {
+    await request('reports', { method: 'POST', body: { name: `Reporte ${new Date().toLocaleString()}`, format: 'JSON' } })
+    await load()
+  } catch (e: any) {
+    error.value = e?.data?.message || 'No se pudo generar el reporte.'
+  } finally {
+    creatingReport.value = false
+  }
 }
 async function analyzeFirst() {
   aiMsg.value = 'Enviando...'
@@ -417,6 +434,7 @@ watch(tab, load)
 </script>
 
 <style>
+.report-download { color: var(--primary); font-weight: 600; white-space: nowrap; }
 .inventory-form { align-items: end; flex-wrap: wrap; }
 .inventory-form label { display: grid; gap: 5px; }
 .inventory-form .scope-field { flex-basis: 100%; }
