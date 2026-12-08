@@ -1,185 +1,193 @@
 <template>
   <main v-if="!session" class="login">
     <form v-if="sessionReady" class="panel" @submit.prevent="login">
-      <h1>Acceso a GHOST KD</h1>
-      <label for="email">Correo</label>
+      <select v-model="language" class="language-picker" :aria-label="translate('Idioma')">
+        <option value="es" lang="es">Español</option>
+        <option value="en" lang="en">English</option>
+      </select>
+      <h1>{{ translate('Acceso a GHOST KD') }}</h1>
+      <label for="email">{{ translate('Correo') }}</label>
       <input id="email" v-model="credentials.email" type="email" autocomplete="username" required />
-      <label for="password">Contraseña</label>
+      <label for="password">{{ translate('Contraseña') }}</label>
       <input id="password" v-model="credentials.password" type="password" autocomplete="current-password" required />
-      <button :disabled="signingIn">Iniciar sesión</button>
+      <button :disabled="signingIn">{{ translate('Iniciar sesión') }}</button>
       <p v-if="error" role="alert">{{ error }}</p>
     </form>
-    <p v-else>Cargando sesión…</p>
+    <p v-else>{{ translate('Cargando sesión…') }}</p>
   </main>
   <div v-else class="app">
     <aside class="sidebar">
       <div class="brand">
         <div class="logo">G</div>
-        <div><strong>GHOST KD</strong><span>Security Center</span></div>
+        <div><strong>GHOST KD</strong><span>{{ translate('Centro de seguridad') }}</span></div>
       </div>
       <nav>
-        <a v-for="t in tabs" :key="t" :class="{active: tab===t}" @click="tab=t">{{ t }}</a>
+        <a v-for="t in tabs" :key="t" :class="{active: tab===t}" @click="tab=t">{{ localizedCode(t) }}</a>
       </nav>
       <div class="sidebar-bottom">
+        <select v-model="language" class="language-picker" :aria-label="translate('Idioma')">
+        <option value="es" lang="es">Español</option>
+        <option value="en" lang="en">English</option>
+      </select>
         <small>{{ session.email }}</small>
-        <small>{{ session.roles.join(' · ') }}</small>
-        <button @click="logout">Cerrar sesión</button>
+        <small>{{ session.roles.map(localizedCode).join(' · ') }}</small>
+        <button @click="logout">{{ translate('Cerrar sesión') }}</button>
       </div>
     </aside>
     <main>
       <header>
-        <div><div class="eyebrow">SECURITY CENTER · {{ session.roles.join(' · ') }}</div><h1>{{ tab }}</h1><p>{{ subtitle }}</p></div>
-        <button v-if="tab==='Assets'" :disabled="!canWrite" @click="openAssetForm()">+ Nuevo activo</button>
-        <button v-if="tab==='Reports'" :disabled="!canWrite || creatingReport" @click="createReport">+ Generar reporte JSON</button>
+        <div><div class="eyebrow">{{ translate('Centro de seguridad') }} · {{ session.roles.map(localizedCode).join(' · ') }}</div><h1>{{ localizedCode(tab) }}</h1><p>{{ subtitle }}</p></div>
+        <button v-if="tab==='Assets'" :disabled="!canWrite" @click="openAssetForm()">{{ translate('+ Nuevo activo') }}</button>
+        <button v-if="tab==='Reports'" :disabled="!canWrite || creatingReport" @click="createReport">{{ translate('+ Generar reporte JSON') }}</button>
       </header>
 
       <div v-if="error" class="alert">{{ error }}</div>
 
       <section v-if="tab==='Dashboard'" class="cards">
-        <div class="card score"><span>Security Score</span><strong>{{ dashboard.score ?? '—' }}</strong><small>Fuente: {{ dashboard.source }}</small></div>
-        <div class="card"><span>Activos</span><strong>{{ dashboard.assets ?? '—' }}</strong><small>Monitorizados</small></div>
-        <div class="card"><span>Findings abiertos</span><strong>{{ dashboard.openFindings ?? '—' }}</strong><small>Requieren atención</small></div>
-        <div class="card"><span>Críticos / Altos</span><strong class="danger">{{ dashboard.critical ?? 0 }} / {{ dashboard.high ?? 0 }}</strong><small>Medios: {{ dashboard.medium ?? 0 }} · Bajos: {{ dashboard.low ?? 0 }}</small></div>
+        <div class="card score"><span>{{ translate('Puntuación de seguridad') }}</span><strong>{{ dashboard.score ?? '—' }}</strong><small>{{ translate('Fuente:') }} {{ localizedCode(dashboard.source) }}</small></div>
+        <div class="card"><span>{{ translate('Activos') }}</span><strong>{{ dashboard.assets ?? '—' }}</strong><small>{{ translate('Monitorizados') }}</small></div>
+        <div class="card"><span>{{ translate('Hallazgos abiertos') }}</span><strong>{{ dashboard.openFindings ?? '—' }}</strong><small>{{ translate('Requieren atención') }}</small></div>
+        <div class="card"><span>{{ translate('Críticos / Altos') }}</span><strong class="danger">{{ dashboard.critical ?? 0 }} / {{ dashboard.high ?? 0 }}</strong><small>{{ translate('Medios:') }} {{ dashboard.medium ?? 0 }} · Bajos: {{ dashboard.low ?? 0 }}</small></div>
       </section>
 
       <section v-if="tab==='Dashboard'" class="grid">
-        <div class="panel"><div class="panel-head"><h2>Vulnerabilidades recientes</h2><span>{{ findings.length }} hallazgos</span></div>
+        <div class="panel"><div class="panel-head"><h2>{{ translate('Vulnerabilidades recientes') }}</h2><span>{{ findings.length }} {{ translate('hallazgos') }}</span></div>
           <div v-for="f in findings.slice(0,8)" :key="f.id" class="finding">
-            <div><b>{{ f.title }}</b><small>{{ f.id }} · {{ f.asset || f.asset_id }} · score {{ f.riskScore ?? '—' }}</small></div>
-            <div class="finding-right"><span :class="['badge', String(f.severity).toLowerCase()]">{{ f.severity }}</span><span class="status">{{ f.status }}</span></div>
+            <div><b>{{ f.title }}</b><small>{{ f.id }} · {{ f.asset || f.asset_id }} · {{ translate('Riesgo') }} {{ f.riskScore ?? '—' }}</small></div>
+            <div class="finding-right"><span :class="['badge', String(f.severity).toLowerCase()]">{{ localizedCode(f.severity) }}</span><span class="status">{{ localizedCode(f.status) }}</span></div>
           </div>
         </div>
         <div class="panel">
-          <div class="panel-head"><h2>Trabajo pendiente</h2></div>
+          <div class="panel-head"><h2>{{ translate('Trabajo pendiente') }}</h2></div>
           <dl class="workload">
-            <div><dt>Hallazgos vencidos</dt><dd>{{ dashboard.overdueFindings ?? '—' }}</dd></div>
-            <div><dt>Correcciones por verificar</dt><dd>{{ dashboard.awaitingVerification ?? '—' }}</dd></div>
-            <div><dt>Revisiones por atender</dt><dd>{{ dashboard.queuedReviews ?? '—' }}</dd></div>
+            <div><dt>{{ translate('Hallazgos vencidos') }}</dt><dd>{{ dashboard.overdueFindings ?? '—' }}</dd></div>
+            <div><dt>{{ translate('Correcciones por verificar') }}</dt><dd>{{ dashboard.awaitingVerification ?? '—' }}</dd></div>
+            <div><dt>{{ translate('Revisiones por atender') }}</dt><dd>{{ dashboard.queuedReviews ?? '—' }}</dd></div>
           </dl>
         </div>
       </section>
 
       <section v-if="tab==='Assets'" class="panel">
         <form v-if="showAssetForm && canWrite" class="form inventory-form" @submit.prevent="saveAsset">
-          <label v-if="!editAssetId">Nombre <input v-model="assetForm.name" maxlength="200" required /></label>
-          <label v-if="!editAssetId"><span id="inventory-type-label">Tipo</span>
+          <label v-if="!editAssetId">{{ translate('Nombre') }} <input v-model="assetForm.name" maxlength="200" required /></label>
+          <label v-if="!editAssetId"><span id="inventory-type-label">{{ translate('Tipo') }}</span>
             <select v-model="assetForm.type" aria-labelledby="inventory-type-label">
-              <option value="WEB">Sitio web</option>
-              <option value="APP">Aplicación web</option>
-              <option value="STORE">Tienda en línea</option>
+              <option value="WEB">{{ translate('Sitio web') }}</option>
+              <option value="APP">{{ translate('Aplicación web') }}</option>
+              <option value="STORE">{{ translate('Tienda en línea') }}</option>
               <option value="API">API</option>
-              <option value="MOBILE">Aplicación móvil</option>
-              <option value="INFRA">Infraestructura</option>
+              <option value="MOBILE">{{ translate('Aplicación móvil') }}</option>
+              <option value="INFRA">{{ translate('Infraestructura') }}</option>
             </select>
           </label>
-          <label>Entorno <input v-model="assetForm.environment" maxlength="40" placeholder="DEV, STAGING o PROD" /></label>
+          <label>{{ translate('Entorno') }} <input v-model="assetForm.environment" maxlength="40" :placeholder="translate('DEV, STAGING o PROD')" /></label>
           <label>URL <input v-model="assetForm.url" type="url" maxlength="2048" placeholder="https://ejemplo.com" /></label>
-          <label>Responsable <input v-model="assetForm.owner" maxlength="160" placeholder="Equipo o persona responsable" /></label>
-          <label class="scope-field">Alcance autorizado
-            <textarea v-model="assetForm.authorizedScope" maxlength="2000" rows="3" placeholder="Dominios, rutas y exclusiones acordadas"></textarea>
+          <label>{{ translate('Responsable') }} <input v-model="assetForm.owner" maxlength="160" :placeholder="translate('Equipo o persona responsable')" /></label>
+          <label class="scope-field">{{ translate('Alcance autorizado') }}
+            <textarea v-model="assetForm.authorizedScope" maxlength="2000" rows="3" :placeholder="translate('Dominios, rutas y exclusiones acordadas')"></textarea>
           </label>
-          <button :disabled="savingAsset">Guardar activo</button>
-          <button type="button" class="secondary" @click="showAssetForm = false">Cancelar</button>
+          <button :disabled="savingAsset">{{ translate('Guardar activo') }}</button>
+          <button type="button" class="secondary" @click="showAssetForm = false">{{ translate('Cancelar') }}</button>
         </form>
         <form v-if="certificateAsset && canWrite" class="form inventory-form" @submit.prevent="saveCertificate">
-          <label class="scope-field">Certificado público PEM de {{ certificateAsset.name }}
+          <label class="scope-field">{{ translate('Certificado público PEM de') }} {{ certificateAsset.name }}
             <textarea v-model="certificatePem" maxlength="16384" rows="5" required placeholder="-----BEGIN CERTIFICATE-----"></textarea>
           </label>
-          <button :disabled="savingCertificate">Guardar evidencia TLS</button>
-          <button type="button" class="secondary" @click="closeCertificateForm">Cancelar</button>
+          <button :disabled="savingCertificate">{{ translate('Guardar evidencia TLS') }}</button>
+          <button type="button" class="secondary" @click="closeCertificateForm">{{ translate('Cancelar') }}</button>
         </form>
         <form v-if="findingAsset && canWrite" class="form inventory-form" @submit.prevent="saveFinding">
-          <h2 class="scope-field">Nuevo hallazgo en {{ findingAsset.name }}</h2>
-          <label>Título <input v-model="findingForm.title" maxlength="300" required /></label>
-          <label><span id="finding-severity-label">Severidad</span>
+          <h2 class="scope-field">{{ translate('Nuevo hallazgo en') }} {{ findingAsset.name }}</h2>
+          <label>{{ translate('Título') }} <input v-model="findingForm.title" maxlength="300" required /></label>
+          <label><span id="finding-severity-label">{{ translate('Severidad') }}</span>
             <select v-model="findingForm.severity" aria-labelledby="finding-severity-label">
-              <option v-for="severity in findingSeverities" :key="severity" :value="severity">{{ severity }}</option>
+              <option v-for="severity in findingSeverities" :key="severity" :value="severity">{{ localizedCode(severity) }}</option>
             </select>
           </label>
-          <label class="scope-field">Evidencia
-            <textarea v-model="findingForm.evidence" rows="3" maxlength="8000" placeholder="Observaciones verificadas, sin credenciales"></textarea>
+          <label class="scope-field">{{ translate('Evidencia') }}
+            <textarea v-model="findingForm.evidence" rows="3" maxlength="8000" :placeholder="translate('Observaciones verificadas, sin credenciales')"></textarea>
           </label>
-          <label class="scope-field">Impacto <textarea v-model="findingForm.impact" rows="2" maxlength="4000"></textarea></label>
-          <label class="scope-field">Recomendación <textarea v-model="findingForm.recommendation" rows="2" maxlength="4000"></textarea></label>
-          <button :disabled="savingFinding">Guardar hallazgo</button>
-          <button type="button" class="secondary" @click="closeFindingForm">Cancelar</button>
+          <label class="scope-field">{{ translate('Impacto') }} <textarea v-model="findingForm.impact" rows="2" maxlength="4000"></textarea></label>
+          <label class="scope-field">{{ translate('Recomendación') }} <textarea v-model="findingForm.recommendation" rows="2" maxlength="4000"></textarea></label>
+          <button :disabled="savingFinding">{{ translate('Guardar hallazgo') }}</button>
+          <button type="button" class="secondary" @click="closeFindingForm">{{ translate('Cancelar') }}</button>
         </form>
-        <p v-if="!assets.length">Aún no hay activos registrados.</p>
+        <p v-if="!assets.length">{{ translate('Aún no hay activos registrados.') }}</p>
         <div v-for="a in assets" :key="a.id" class="finding inventory-entry">
           <div>
-            <b>{{ a.name }}</b><small>{{ a.type }} · {{ a.environment || 'Entorno sin registrar' }}</small>
+            <b>{{ a.name }}</b><small>{{ localizedCode(a.type) }} · {{ a.environment || translate('Entorno sin registrar') }}</small>
             <small v-if="a.url">{{ a.url }}</small>
-            <small>Responsable: {{ a.owner || 'Sin asignar' }}</small>
-            <small class="inventory-scope">Alcance autorizado: {{ a.authorizedScope || 'Sin registrar' }}</small>
+            <small>{{ translate('Responsable:') }} {{ a.owner || translate('Sin asignar') }}</small>
+            <small class="inventory-scope">{{ translate('Alcance autorizado:') }} {{ a.authorizedScope || translate('Sin registrar') }}</small>
             <div v-if="certificates[a.id]" class="certificate-evidence">
-              <strong>TLS · {{ certificates[a.id].stale ? 'URL modificada' : validityLabels[certificates[a.id].validity] }}</strong>
-              <small v-if="certificates[a.id].stale">Evidencia asociada a {{ certificates[a.id].hostname }}. Actualiza el certificado.</small>
-              <small v-else>{{ certificates[a.id].hostnameMatches ? 'Nombre compatible' : 'Nombre incompatible' }} · {{ certificates[a.id].hostname }}</small>
-              <small>Vence el {{ certificateDate(certificates[a.id].validUntil) }} UTC</small>
+              <strong>TLS · {{ certificates[a.id].stale ? translate('URL modificada') : localizedCode(certificates[a.id].validity) }}</strong>
+              <small v-if="certificates[a.id].stale">{{ translate('Evidencia asociada a') }} {{ certificates[a.id].hostname }}. {{ translate('Actualiza el certificado.') }}</small>
+              <small v-else>{{ certificates[a.id].hostnameMatches ? translate('Nombre compatible') : translate('Nombre incompatible') }} · {{ certificates[a.id].hostname }}</small>
+              <small>{{ translate('Vence el') }} {{ certificateDate(certificates[a.id].validUntil) }} UTC</small>
             </div>
-            <small v-else>Sin evidencia TLS registrada</small>
+            <small v-else>{{ translate('Sin evidencia TLS registrada') }}</small>
           </div>
           <div v-if="canWrite" class="inventory-actions">
-            <button type="button" class="secondary" @click="openAssetForm(a)">Editar ficha</button>
-            <button type="button" class="secondary" @click="openFindingForm(a)">Nuevo hallazgo</button>
-            <button v-if="a.url" type="button" class="secondary" @click="openCertificateForm(a)">Registrar TLS</button>
+            <button type="button" class="secondary" @click="openAssetForm(a)">{{ translate('Editar ficha') }}</button>
+            <button type="button" class="secondary" @click="openFindingForm(a)">{{ translate('Nuevo hallazgo') }}</button>
+            <button v-if="a.url" type="button" class="secondary" @click="openCertificateForm(a)">{{ translate('Registrar TLS') }}</button>
           </div>
         </div>
       </section>
 
       <section v-if="tab==='Findings'" class="panel">
         <div class="form">
-          <label><input v-model="overdueOnly" type="checkbox" /> Solo vencidos</label>
-          <select v-model="statusFilter" aria-label="Filtrar por estado"><option value="">Todos los estados</option><option v-for="s in statuses" :key="s" :value="s">{{ s }}</option></select>
+          <label><input v-model="overdueOnly" type="checkbox" /> {{ translate('Solo vencidos') }}</label>
+          <select v-model="statusFilter" :aria-label="translate('Filtrar por estado')"><option value="">{{ translate('Todos los estados') }}</option><option v-for="s in statuses" :key="s" :value="s">{{ localizedCode(s) }}</option></select>
         </div>
-        <p v-if="!filteredFindings.length">No hay hallazgos para mostrar.</p>
+        <p v-if="!filteredFindings.length">{{ translate('No hay hallazgos para mostrar.') }}</p>
         <div v-for="f in filteredFindings" :key="f.id">
           <div class="finding">
             <div>
-              <b>{{ f.title }}</b><small>{{ f.id }} · {{ f.asset || f.asset_id }} · score {{ f.riskScore }}</small>
-              <small>{{ f.owner || 'Sin responsable' }} · {{ f.dueDate || 'Sin fecha objetivo' }}</small>
-              <small v-if="f.overdue" class="finding-overdue">Vencido</small>
+              <b>{{ f.title }}</b><small>{{ f.id }} · {{ f.asset || f.asset_id }} · {{ translate('Riesgo') }} {{ f.riskScore }}</small>
+              <small>{{ f.owner || translate('Sin responsable') }} · {{ f.dueDate || translate('Sin fecha objetivo') }}</small>
+              <small v-if="f.overdue" class="finding-overdue">{{ translate('Vencido') }}</small>
             </div>
             <div class="finding-right">
-              <span :class="['badge', String(f.severity).toLowerCase()]">{{ f.severity }}</span>
-              <select v-model="f.status" aria-label="Estado del hallazgo" :disabled="!canWrite" @change="changeStatus(f)"><option v-for="s in statuses" :key="s" :value="s">{{ s }}</option></select>
-              <button v-if="canReview" type="button" class="secondary" @click="viewFinding(f.id)">{{ findingDetail?.id === f.id ? 'Cerrar detalle' : 'Ver detalle' }}</button>
+              <span :class="['badge', String(f.severity).toLowerCase()]">{{ localizedCode(f.severity) }}</span>
+              <select v-model="f.status" :aria-label="translate('Estado del hallazgo')" :disabled="!canWrite" @change="changeStatus(f)"><option v-for="s in statuses" :key="s" :value="s">{{ localizedCode(s) }}</option></select>
+              <button v-if="canReview" type="button" class="secondary" @click="viewFinding(f.id)">{{ findingDetail?.id === f.id ? translate('Cerrar detalle') : translate('Ver detalle') }}</button>
             </div>
           </div>
           <div v-if="canReview && findingDetail?.id === f.id" class="finding-detail">
             <dl>
-            <dt>Evidencia</dt><dd>{{ findingDetail.evidence || 'Sin registrar' }}</dd>
-            <dt>Impacto</dt><dd>{{ findingDetail.impact || 'Sin registrar' }}</dd>
-            <dt>Recomendación</dt><dd>{{ findingDetail.recommendation || 'Sin registrar' }}</dd>
+            <dt>{{ translate('Evidencia') }}</dt><dd>{{ findingDetail.evidence || translate('Sin registrar') }}</dd>
+            <dt>{{ translate('Impacto') }}</dt><dd>{{ findingDetail.impact || translate('Sin registrar') }}</dd>
+            <dt>{{ translate('Recomendación') }}</dt><dd>{{ findingDetail.recommendation || translate('Sin registrar') }}</dd>
             </dl>
             <form v-if="canWrite" class="form inventory-form" @submit.prevent="saveFollowUp(f.id)">
-              <label>Responsable de la corrección <input v-model="followUpForm.owner" maxlength="160" /></label>
-              <label>Fecha objetivo <input v-model="followUpForm.dueDate" type="date" /></label>
-              <button :disabled="savingFollowUp">Guardar seguimiento</button>
+              <label>{{ translate('Responsable de la corrección') }} <input v-model="followUpForm.owner" maxlength="160" /></label>
+              <label>{{ translate('Fecha objetivo') }} <input v-model="followUpForm.dueDate" type="date" /></label>
+              <button :disabled="savingFollowUp">{{ translate('Guardar seguimiento') }}</button>
             </form>
             <section class="finding-verifications">
-              <h3>Verificación de la corrección</h3>
-              <p v-if="!findingDetail.verifications.length">Aún no hay resultados de verificación.</p>
+              <h3>{{ translate('Verificación de la corrección') }}</h3>
+              <p v-if="!findingDetail.verifications.length">{{ translate('Aún no hay resultados de verificación.') }}</p>
               <ul v-else>
                 <li v-for="verification in findingDetail.verifications" :key="verification.id">
-                  <strong>{{ verification.status === 'PASSED' ? 'Corrección verificada' : 'Corrección insuficiente' }}</strong>
-                  <span v-if="verification.verified_at"> · {{ new Date(verification.verified_at).toLocaleString() }}</span>
+                  <strong>{{ verification.status === 'PASSED' ? translate('Corrección verificada') : translate('Corrección insuficiente') }}</strong>
+                  <span v-if="verification.verified_at"> · {{ new Date(verification.verified_at).toLocaleString(language) }}</span>
                   <p>{{ verification.notes }}</p>
                 </li>
               </ul>
               <form v-if="canWrite && ['FIXED', 'RETEST'].includes(f.status)"
                 class="form inventory-form" @submit.prevent="saveVerification(f.id)">
-                <label><span id="verification-result">Resultado</span>
+                <label><span id="verification-result">{{ translate('Resultado') }}</span>
                   <select v-model="verificationForm.result" aria-labelledby="verification-result" required>
-                    <option value="" disabled>Selecciona un resultado</option>
-                    <option value="PASSED">Corrección verificada</option>
-                    <option value="FAILED">Corrección insuficiente</option>
+                    <option value="" disabled>{{ translate('Selecciona un resultado') }}</option>
+                    <option value="PASSED">{{ translate('Corrección verificada') }}</option>
+                    <option value="FAILED">{{ translate('Corrección insuficiente') }}</option>
                   </select>
                 </label>
-                <label class="scope-field">Observaciones
+                <label class="scope-field">{{ translate('Observaciones') }}
                   <textarea v-model="verificationForm.notes" rows="3" maxlength="4000" required></textarea>
                 </label>
-                <button :disabled="savingVerification">Guardar verificación</button>
+                <button :disabled="savingVerification">{{ translate('Guardar verificación') }}</button>
               </form>
             </section>
           </div>
@@ -188,27 +196,27 @@
 
       <section v-if="tab==='Scans'" class="panel">
         <form v-if="canWrite" class="form" @submit.prevent="runScan">
-          <label>Activo <select v-model="scanAsset" aria-label="Activo de la revisión"><option v-for="a in assets" :key="a.id" :value="a.id">{{ a.name }}</option></select></label>
-          <label>Tipo <select v-model="scanType" aria-label="Tipo de revisión"><option>WEB</option><option>API</option><option>SAST</option><option>DAST</option></select></label>
-          <button :disabled="!scanAsset || savingReview">Guardar solicitud</button>
+          <label>{{ translate('Activo') }} <select v-model="scanAsset" :aria-label="translate('Activo de la revisión')"><option v-for="a in assets" :key="a.id" :value="a.id">{{ a.name }}</option></select></label>
+          <label>{{ translate('Tipo') }} <select v-model="scanType" :aria-label="translate('Tipo de revisión')"><option>WEB</option><option>API</option><option>SAST</option><option>DAST</option></select></label>
+          <button :disabled="!scanAsset || savingReview">{{ translate('Guardar solicitud') }}</button>
         </form>
-        <p v-if="!scans.length">Aún no hay solicitudes de revisión.</p>
+        <p v-if="!scans.length">{{ translate('Aún no hay solicitudes de revisión.') }}</p>
         <div v-for="s in scans" :key="s.id">
           <div class="finding">
             <div><b>{{ s.asset_name || s.asset_id || s.assetId }}</b>
-              <small>{{ s.scan_type || s.type }} · {{ reviewStatuses[s.status] || s.status }}</small>
+              <small>{{ s.scan_type || s.type }} · {{ localizedCode(s.status) }}</small>
               <small v-if="s.resolution_notes" class="inventory-scope">{{ s.resolution_notes }}</small>
             </div>
-            <button v-if="canWrite && s.status === 'QUEUED'" type="button" class="secondary" @click="openReviewResolution(s.id)">Cerrar solicitud</button>
+            <button v-if="canWrite && s.status === 'QUEUED'" type="button" class="secondary" @click="openReviewResolution(s.id)">{{ translate('Cerrar solicitud') }}</button>
           </div>
           <form v-if="canWrite && reviewId === s.id && s.status === 'QUEUED'" class="form inventory-form" @submit.prevent="resolveReview">
-            <label>Resultado <select v-model="reviewForm.status" aria-label="Resultado de la revisión" required>
-              <option value="" disabled>Selecciona un resultado</option>
-              <option value="COMPLETED">Completada</option><option value="CANCELLED">Cancelada</option>
+            <label>{{ translate('Resultado') }} <select v-model="reviewForm.status" :aria-label="translate('Resultado de la revisión')" required>
+              <option value="" disabled>{{ translate('Selecciona un resultado') }}</option>
+              <option value="COMPLETED">{{ translate('Completada') }}</option><option value="CANCELLED">{{ translate('Cancelada') }}</option>
             </select></label>
-            <label class="scope-field">Observaciones de la revisión <textarea v-model="reviewForm.notes" maxlength="4000" rows="3" required></textarea></label>
-            <button :disabled="savingReview">Guardar cierre</button>
-            <button type="button" class="secondary" @click="reviewId = ''">Cancelar</button>
+            <label class="scope-field">{{ translate('Observaciones de la revisión') }} <textarea v-model="reviewForm.notes" maxlength="4000" rows="3" required></textarea></label>
+            <button :disabled="savingReview">{{ translate('Guardar cierre') }}</button>
+            <button type="button" class="secondary" @click="reviewId = ''">{{ translate('Cancelar') }}</button>
           </form>
         </div>
       </section>
@@ -216,17 +224,17 @@
       <section v-if="tab==='Reports'" class="panel">
         <div v-for="r in reports" :key="r.id" class="finding">
           <div>
-            <b>{{ r.name }}</b><small>{{ r.format }} · {{ r.downloadable ? 'Disponible' : 'Sin archivo' }}</small>
-            <small v-if="r.created_at">{{ new Date(r.created_at).toLocaleString() }}</small>
+            <b>{{ r.name }}</b><small>{{ r.format }} · {{ r.downloadable ? translate('Disponible') : translate('Sin archivo') }}</small>
+            <small v-if="r.created_at">{{ new Date(r.created_at).toLocaleString(language) }}</small>
           </div>
-          <a v-if="r.downloadable" class="report-download" :href="`/api/v1/reports/${r.id}/download`" download>Descargar JSON</a>
+          <a v-if="r.downloadable" class="report-download" :href="`/api/v1/reports/${r.id}/download`" download>{{ translate('Descargar JSON') }}</a>
         </div>
-        <p v-if="!reports.length">Aún no hay reportes.</p>
+        <p v-if="!reports.length">{{ translate('Aún no hay reportes.') }}</p>
       </section>
 
       <section v-if="tab==='Audit'" class="panel">
-        <div v-for="(l,i) in auditLogs" :key="i" class="finding"><div><b>{{ l.action }}</b><small>{{ l.resource_type || '' }} {{ l.resource_id || l.resource || '' }} · {{ l.created_at || l.at }}</small></div></div>
-        <small v-if="!auditLogs.length">Sin actividad registrada.</small>
+        <div v-for="(l,i) in auditLogs" :key="i" class="finding"><div><b>{{ localizedCode(l.action) }}</b><small>{{ l.resource_type ? localizedCode(l.resource_type) : '' }} {{ l.resource_id || l.resource || '' }} · {{ l.created_at || l.at }}</small></div></div>
+        <small v-if="!auditLogs.length">{{ translate('Sin actividad registrada.') }}</small>
       </section>
 
       <section v-if="tab==='Usuarios'" class="panel">
@@ -234,10 +242,10 @@
           <div><b>{{ account.email }}</b></div>
           <form class="form" @submit.prevent="saveAccess(account)">
             <label v-for="role in roleOptions" :key="role">
-              <input v-model="account.roles" type="checkbox" :value="role" :disabled="account.id === session.id" /> {{ role }}
+              <input v-model="account.roles" type="checkbox" :value="role" :disabled="account.id === session.id" /> {{ localizedCode(role) }}
             </label>
-            <label><input v-model="account.active" type="checkbox" :disabled="account.id === session.id" /> Activa</label>
-            <button :disabled="account.id === session.id || !account.roles.length || savingAccess">Guardar acceso</button>
+            <label><input v-model="account.active" type="checkbox" :disabled="account.id === session.id" /> {{ translate('Activa') }}</label>
+            <button :disabled="account.id === session.id || !account.roles.length || savingAccess">{{ translate('Guardar acceso') }}</button>
           </form>
         </div>
       </section>
@@ -247,6 +255,17 @@
 </template>
 
 <script setup lang="ts">
+import { english, codeLabels, type Language } from './translations'
+
+const language = ref<Language>('es')
+useHead({ htmlAttrs: { lang: language }, title: 'GHOST KD' })
+const translate = (spanish: string) => language.value === 'en' ? english[spanish] ?? spanish : spanish
+const localizedCode = (code?: string) => code ? translate(codeLabels[code] ?? code) : '—'
+watch(language, (value) => {
+  error.value = ''
+  if (import.meta.client) localStorage.setItem('ghost-kd-language', value)
+})
+
 const api = () => '/api/v1'
 type Session = { id: string; email: string; roles: string[] }
 type Account = Session & { active: boolean }
@@ -277,10 +296,6 @@ type Asset = {
 type CertificateEvidence = {
   assetId: string; hostname: string; hostnameMatches: boolean; validUntil: string;
   stale: boolean; validity: 'NOT_YET_VALID' | 'EXPIRED' | 'EXPIRING' | 'VALID';
-}
-const validityLabels = {
-  NOT_YET_VALID: 'Aún no vigente', EXPIRED: 'Vencido',
-  EXPIRING: 'Vence en 30 días o menos', VALID: 'Vigente',
 }
 const certificates = ref<Record<string, CertificateEvidence>>({})
 const certificateAsset = ref<Asset | null>(null)
@@ -318,17 +333,16 @@ const scanAsset = ref(''); const scanType = ref('WEB')
 const reviewId = ref('')
 const reviewForm = reactive({ status: '', notes: '' })
 const savingReview = ref(false)
-const reviewStatuses: Record<string, string> = { QUEUED: 'Pendiente', COMPLETED: 'Completada', CANCELLED: 'Cancelada' }
 
-const subtitle = computed(() => ({
+const subtitle = computed(() => translate(({
   Dashboard:'Estado general de seguridad de tus activos.',
   Assets:'Inventario de activos monitorizados.',
-  Findings:'Ciclo de vida: NEW → CONFIRMED → IN_PROGRESS → FIXED → RETEST → RESOLVED.',
+  Findings:'Consulta y actualiza el ciclo de vida de los hallazgos.',
   Scans:'Gestiona solicitudes de revisión manual de los activos.',
   Reports:'Consulta y descarga las instantáneas del inventario y los hallazgos.',
   Audit:'Trazabilidad de acciones sensibles.',
   Usuarios:'Gestiona los roles y el acceso de las cuentas del equipo.',
-}[tab.value] ?? ''))
+} as Record<string, string>)[tab.value] ?? ''))
 
 const filteredFindings = computed(() => findings.value.filter(f =>
   (!statusFilter.value || f.status === statusFilter.value) && (!overdueOnly.value || f.overdue),
@@ -352,7 +366,7 @@ async function login() {
     tab.value = 'Dashboard'
     await load()
   } catch (e: any) {
-    error.value = e?.data?.message || 'No se pudo iniciar sesión.'
+    error.value = (language.value === 'es' && e?.data?.message) || translate('No se pudo iniciar sesión.')
   } finally {
     credentials.password = ''
     signingIn.value = false
@@ -372,7 +386,7 @@ async function logout() {
     findingDetailRequest++
     error.value = ''
   } catch (e: any) {
-    error.value = e?.data?.message || 'No se pudo cerrar la sesión.'
+    error.value = (language.value === 'es' && e?.data?.message) || translate('No se pudo cerrar la sesión.')
   }
 }
 
@@ -400,7 +414,7 @@ async function load() {
     if (!assets.value.some(asset => asset.id === scanAsset.value)) {
       scanAsset.value = assets.value[0]?.id ?? ''
     }
-  } catch (e:any) { error.value = e?.data?.message || 'No se pudo cargar el panel.' }
+  } catch (e:any) { error.value = (language.value === 'es' && e?.data?.message) || translate('No se pudo cargar el panel.') }
 }
 async function saveAccess(account: Account) {
   if (savingAccess.value) return
@@ -410,7 +424,7 @@ async function saveAccess(account: Account) {
     await load()
   } catch (e: any) {
     await load()
-    error.value = e?.data?.message || 'No se pudo actualizar el acceso.'
+    error.value = (language.value === 'es' && e?.data?.message) || translate('No se pudo actualizar el acceso.')
   } finally {
     savingAccess.value = false
   }
@@ -422,7 +436,7 @@ async function runScan() {
     await request('scans', { method: 'POST', body: { assetId: scanAsset.value, type: scanType.value } })
     await load()
   } catch (e: any) {
-    error.value = e?.data?.message || 'No se pudo registrar la solicitud.'
+    error.value = (language.value === 'es' && e?.data?.message) || translate('No se pudo registrar la solicitud.')
   } finally {
     savingReview.value = false
   }
@@ -444,13 +458,13 @@ async function resolveReview() {
     await load()
   } catch (e: any) {
     await load()
-    error.value = e?.data?.message || 'No se pudo cerrar la solicitud.'
+    error.value = (language.value === 'es' && e?.data?.message) || translate('No se pudo cerrar la solicitud.')
   } finally {
     savingReview.value = false
   }
 }
 function certificateDate(value: string) {
-  return new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(value))
+  return new Intl.DateTimeFormat(language.value, { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(value))
 }
 
 function closeCertificateForm() {
@@ -475,7 +489,7 @@ async function saveCertificate() {
     closeCertificateForm()
     await load()
   } catch (e: any) {
-    error.value = e?.data?.message || 'No se pudo registrar el certificado.'
+    error.value = (language.value === 'es' && e?.data?.message) || translate('No se pudo registrar el certificado.')
   } finally {
     savingCertificate.value = false
   }
@@ -512,7 +526,7 @@ async function saveAsset() {
     showAssetForm.value = false
     await load()
   } catch (e: any) {
-    error.value = e?.data?.message || 'No se pudo guardar la ficha.'
+    error.value = (language.value === 'es' && e?.data?.message) || translate('No se pudo guardar la ficha.')
   } finally {
     savingAsset.value = false
   }
@@ -541,7 +555,7 @@ async function saveFinding() {
     overdueOnly.value = false
     tab.value = 'Findings'
   } catch (e: any) {
-    error.value = e?.data?.message || 'No se pudo guardar el hallazgo.'
+    error.value = (language.value === 'es' && e?.data?.message) || translate('No se pudo guardar el hallazgo.')
   } finally {
     savingFinding.value = false
   }
@@ -568,7 +582,7 @@ async function viewFinding(id: string) {
       findingDetail.value = { ...detail, verifications: verifications.filter(item => item.verified_at) }
     }
   } catch (e: any) {
-    if (requestId === findingDetailRequest) error.value = e?.data?.message || 'No se pudo cargar el detalle.'
+    if (requestId === findingDetailRequest) error.value = (language.value === 'es' && e?.data?.message) || translate('No se pudo cargar el detalle.')
   }
 }
 async function saveFollowUp(id: string) {
@@ -586,7 +600,7 @@ async function saveFollowUp(id: string) {
     }
     await load()
   } catch (e: any) {
-    if (currentSession === session.value) error.value = e?.data?.message || 'No se pudo guardar el seguimiento.'
+    if (currentSession === session.value) error.value = (language.value === 'es' && e?.data?.message) || translate('No se pudo guardar el seguimiento.')
   } finally {
     savingFollowUp.value = false
   }
@@ -607,34 +621,35 @@ async function saveVerification(id: string) {
     await load()
   } catch (e: any) {
     await load()
-    if (currentSession === session.value) error.value = e?.data?.message || 'No se pudo guardar la verificación.'
+    if (currentSession === session.value) error.value = (language.value === 'es' && e?.data?.message) || translate('No se pudo guardar la verificación.')
   } finally {
     savingVerification.value = false
   }
 }
 async function changeStatus(f:any) {
   try { await request(`findings/${f.id}/status`, { method:'PATCH', body:{ status: f.status } }); await load() }
-  catch(e:any){ await load(); error.value = e?.data?.message || 'No se pudo cambiar estado.' }
+  catch(e:any){ await load(); error.value = (language.value === 'es' && e?.data?.message) || translate('No se pudo cambiar estado.') }
 }
 async function createReport() {
   if (creatingReport.value) return
   creatingReport.value = true
   error.value = ''
   try {
-    await request('reports', { method: 'POST', body: { name: `Reporte ${new Date().toLocaleString()}`, format: 'JSON' } })
+    await request('reports', { method: 'POST', body: { name: `${translate('Reporte')} ${new Date().toLocaleString(language.value)}`, format: 'JSON' } })
     await load()
   } catch (e: any) {
-    error.value = e?.data?.message || 'No se pudo generar el reporte.'
+    error.value = (language.value === 'es' && e?.data?.message) || translate('No se pudo generar el reporte.')
   } finally {
     creatingReport.value = false
   }
 }
 onMounted(async () => {
+  if (localStorage.getItem('ghost-kd-language') === 'en') language.value = 'en'
   try {
     session.value = await request<Session>('auth/session')
     await load()
   } catch (e: any) {
-    if (e.status !== 401) error.value = 'No se pudo comprobar la sesión.'
+    if (e.status !== 401) error.value = translate('No se pudo comprobar la sesión.')
   } finally {
     sessionReady.value = true
   }
@@ -643,6 +658,7 @@ watch(tab, load)
 </script>
 
 <style>
+.language-picker { padding: 6px; border: 1px solid var(--line); border-radius: 6px; background: white; color: #173054; }
 .workload { margin: 0; }
 .workload > div { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .workload dd { margin: 0; font-weight: 700; }
