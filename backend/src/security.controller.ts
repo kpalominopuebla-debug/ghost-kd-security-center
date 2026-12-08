@@ -6,10 +6,12 @@ import {
   Param,
   Patch,
   Post,
+  Req,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { audit, getPool, isDbReady } from './database';
 import { Roles } from './rbac';
+import type { SessionRequest } from './rbac';
 
 // Datos demo cuando no hay DB (primer arranque sin postgres)
 const memAssets = [
@@ -79,7 +81,7 @@ export class SecurityController {
 
   @Roles('ANALYST')
   @Post('assets')
-  async createAsset(@Body() body: { name: string; type: string; environment?: string; url?: string }) {
+  async createAsset(@Body() body: { name: string; type: string; environment?: string; url?: string }, @Req() req?: SessionRequest) {
     if (!body?.name || !body?.type) throw new BadRequestException('name y type son obligatorios');
     if (isDbReady() && getPool()) {
       const id = randomUUID();
@@ -87,7 +89,7 @@ export class SecurityController {
         'INSERT INTO assets(id, name, type, environment, url) VALUES ($1,$2,$3,$4,$5)',
         [id, body.name, body.type, body.environment ?? 'STAGING', (body as any).url ?? null],
       );
-      await audit('asset.create', 'asset', id, body);
+      await audit('asset.create', 'asset', id, body, req?.identity?.id);
       return { id, ...body, status: 'CREATED' };
     }
     const a = { id: `AST-${randomUUID()}`, name: body.name, type: body.type, environment: body.environment ?? 'STAGING', risk: 'MEDIUM' };
@@ -107,6 +109,7 @@ export class SecurityController {
     return memFindings.map((f) => ({ ...f, riskScore: riskScore(f.severity, undefined, (f as any).confidence) }));
   }
 
+  @Roles('ANALYST', 'AUDITOR')
   @Get('findings/:id')
   async getFinding(@Param('id') id: string) {
     if (isDbReady() && getPool()) {
@@ -118,7 +121,7 @@ export class SecurityController {
         return { error: 'Finding not found' };
       }
       const { rows: hist } = await getPool()!.query(
-        'SELECT old_status, new_status, changed_at FROM finding_status_history WHERE finding_id = $1 ORDER BY changed_at DESC LIMIT 20',
+        'SELECT old_status, new_status, changed_at, changed_by FROM finding_status_history WHERE finding_id = $1 ORDER BY changed_at DESC LIMIT 20',
         [id],
       );
       return { ...rows[0], history: hist };
@@ -128,17 +131,35 @@ export class SecurityController {
 
   @Roles('ANALYST')
   @Patch('findings/:id/status')
-  async changeStatus(@Param('id') id: string, @Body() body: { status: string }) {
+  async changeStatus(@Param('id') id: string, @Body() body: { status: string }, @Req() req?: SessionRequest) {
     if (!STATUSES.includes(body?.status)) throw new BadRequestException(`status inválido. Válidos: ${STATUSES.join(', ')}`);
     if (isDbReady() && getPool()) {
       const pool = getPool()!;
-      const { rows } = await pool.query('SELECT status FROM findings WHERE id = $1', [id]);
-      if (!rows[0]) throw new BadRequestException('Finding no existe en DB (usa IDs UUID de la DB, no GKD-xxx demo)');
-      const old = rows[0].status;
-      await pool.query('UPDATE findings SET status = $1, updated_at = NOW() WHERE id = $2', [body.status, id]);
-      await pool.query('INSERT INTO finding_status_history(finding_id, old_status, new_status) VALUES ($1,$2,$3)', [id, old, body.status]);
-      await audit('finding.status', 'finding', id, { from: old, to: body.status });
-      return { id, from: old, to: body.status };
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const { rows } = await client.query('SELECT status FROM findings WHERE id = $1 FOR UPDATE', [id]);
+        if (!rows[0]) throw new BadRequestException('El hallazgo no existe');
+        const old = rows[0].status;
+        const actorId = req?.identity?.id;
+        await client.query('UPDATE findings SET status = $1, updated_at = NOW() WHERE id = $2', [body.status, id]);
+        await client.query(
+          'INSERT INTO finding_status_history(finding_id, old_status, new_status, changed_by) VALUES ($1,$2,$3,$4)',
+          [id, old, body.status, actorId],
+        );
+        await client.query(
+          `INSERT INTO audit_logs(actor_id, action, resource_type, resource_id, metadata)
+           VALUES ($1, 'finding.status', 'finding', $2, $3)`,
+          [actorId, id, { from: old, to: body.status }],
+        );
+        await client.query('COMMIT');
+        return { id, from: old, to: body.status };
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      } finally {
+        client.release();
+      }
     }
     const f = memFindings.find((x) => x.id === id);
     if (!f) throw new BadRequestException('Finding not found');
@@ -148,6 +169,7 @@ export class SecurityController {
     return { id, from, to: body.status };
   }
 
+  @Roles('ANALYST', 'AUDITOR')
   @Get('scans')
   async listScans() {
     if (isDbReady() && getPool()) {
@@ -159,7 +181,7 @@ export class SecurityController {
 
   @Roles('ANALYST')
   @Post('scans')
-  async createScan(@Body() body: { assetId: string; type?: string }) {
+  async createScan(@Body() body: { assetId: string; type?: string }, @Req() req?: SessionRequest) {
     if (!body?.assetId) throw new BadRequestException('assetId es obligatorio y debe existir');
     const scanType = body.type ?? 'WEB';
     if (isDbReady() && getPool()) {
@@ -168,7 +190,7 @@ export class SecurityController {
       if (!a.rows[0]) throw new BadRequestException('assetId no existe en la DB');
       const id = randomUUID();
       await pool.query("INSERT INTO scans(id, asset_id, scan_type, status) VALUES ($1,$2,$3,'QUEUED')", [id, body.assetId, scanType]);
-      await audit('scan.create', 'scan', id, body);
+      await audit('scan.create', 'scan', id, body, req?.identity?.id);
       return { id, assetId: body.assetId, type: scanType, status: 'QUEUED', createdAt: new Date().toISOString() };
     }
     if (!memAssets.some((asset) => asset.id === body.assetId)) {
@@ -180,6 +202,7 @@ export class SecurityController {
     return s;
   }
 
+  @Roles('ADMIN', 'AUDITOR')
   @Get('audit')
   async getAudit() {
     if (isDbReady() && getPool()) {
@@ -189,6 +212,7 @@ export class SecurityController {
     return memAudit;
   }
 
+  @Roles('ANALYST', 'AUDITOR')
   @Get('reports')
   async listReports() {
     if (isDbReady() && getPool()) {
@@ -200,14 +224,14 @@ export class SecurityController {
 
   @Roles('ANALYST')
   @Post('reports')
-  async createReport(@Body() body: { name: string; format?: string }) {
+  async createReport(@Body() body: { name: string; format?: string }, @Req() req?: SessionRequest) {
     if (!body?.name) throw new BadRequestException('name es obligatorio');
     const format = (body.format ?? 'PDF').toUpperCase();
     if (!['PDF', 'CSV', 'JSON'].includes(format)) throw new BadRequestException('format debe ser PDF, CSV o JSON');
     if (isDbReady() && getPool()) {
       const id = randomUUID();
       await getPool()!.query('INSERT INTO reports(id, name, format, status) VALUES ($1,$2,$3,$4)', [id, body.name, format, 'PENDING']);
-      await audit('report.create', 'report', id, body);
+      await audit('report.create', 'report', id, body, req?.identity?.id);
       return { id, name: body.name, format, status: 'PENDING' };
     }
     const r = { id: `REP-${randomUUID()}`, name: body.name, format, status: 'PENDING' };
@@ -216,6 +240,7 @@ export class SecurityController {
     return r;
   }
 
+  @Roles('ANALYST', 'AUDITOR')
   @Get('qa/:findingId')
   async getQa(@Param('findingId') findingId: string) {
     if (isDbReady() && getPool()) {
@@ -230,7 +255,7 @@ export class SecurityController {
 
   @Roles('ANALYST')
   @Post('intelligence/analyze')
-  async analyze(@Body() body: { findingId: string; provider?: string }) {
+  async analyze(@Body() body: { findingId: string; provider?: string }, @Req() req?: SessionRequest) {
     const enabled = String(process.env.AI_ENABLED || 'false') === 'true';
     if (!enabled) return { status: 'DISABLED', message: 'AI_ENABLED=false. Configura OPENAI_API_KEY o ANTHROPIC_API_KEY y pon AI_ENABLED=true' };
     if (!body?.findingId) throw new BadRequestException('findingId es obligatorio');
@@ -239,7 +264,7 @@ export class SecurityController {
     if (provider === 'openai' && !process.env.OPENAI_API_KEY) throw new BadRequestException('Falta OPENAI_API_KEY');
     if (provider === 'claude' && !process.env.ANTHROPIC_API_KEY) throw new BadRequestException('Falta ANTHROPIC_API_KEY');
     // Capa de integración lista: aquí se llamaría al proveedor con prompt versionado y validación de esquema.
-    await audit('ai.analyze', 'finding', body.findingId, { provider });
+    await audit('ai.analyze', 'finding', body.findingId, { provider }, req?.identity?.id);
     return { status: 'QUEUED', provider, findingId: body.findingId, note: 'Conector listo. Implementa la llamada HTTP al proveedor con sanitización de PII (ver docs/SECURITY.md).' };
   }
 
@@ -251,7 +276,7 @@ export class SecurityController {
       severities: SEVERITIES,
       statuses: STATUSES,
       lifecycle: 'NEW → CONFIRMED → IN_PROGRESS → FIXED → RETEST → RESOLVED (alt: FALSE_POSITIVE, ACCEPTED_RISK)',
-      rbac: 'Envía header x-role: ADMIN|ANALYST|VIEWER. Escritura requiere ANALYST+. Sin header = VIEWER.',
+      rbac: 'Los permisos se obtienen de la sesión del usuario.',
     };
   }
 }

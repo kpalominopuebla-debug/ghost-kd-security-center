@@ -2,7 +2,7 @@
 
 Security. Visibility. Control.
 
-GHOST KD es un security-center fundacional: frontend **Nuxt 3 + Quasar**, backend **NestJS**, **PostgreSQL**, **Docker Compose**, RBAC básico, assets, scans, findings, risk scoring, audit logs, reports, QA e integración IA (OpenAI / Claude).
+GHOST KD es un security-center fundacional: frontend **Nuxt 3 + Quasar**, backend **NestJS**, **PostgreSQL**, **Docker Compose**, permisos por sesión, assets, scans, findings, risk scoring, audit logs, reports, QA e integración IA (OpenAI / Claude).
 
 ## Requisitos
 - Docker Desktop + Docker Compose
@@ -15,22 +15,42 @@ GHOST KD es un security-center fundacional: frontend **Nuxt 3 + Quasar**, backen
 4. Backend: http://localhost:3001/api/v1/health — Meta: http://localhost:3001/api/v1/meta
 5. PostgreSQL: localhost:5432
 
-El navegador usa `/api/v1` desde el mismo origen del panel. Nuxt reenvía las solicitudes a NestJS. En Docker, PostgreSQL inicia el esquema desde `db/schema.sql` cuando el volumen es nuevo. Si usas una base externa, aplica el esquema antes de iniciar el backend. Si omites `DATABASE_URL` y `PGHOST` al iniciar NestJS fuera de Docker, se activa el modo de demostración en memoria.
+El navegador usa `/api/v1` desde el mismo origen del panel. Nuxt reenvía las solicitudes a NestJS. En Docker, PostgreSQL inicia el esquema desde `db/schema.sql` cuando el volumen es nuevo. Si usas una base externa, aplica el esquema antes de iniciar el backend. El backend aplica la migración de acceso al arrancar, también sobre volúmenes existentes. El inicio de sesión requiere PostgreSQL.
 
-El modo de demostración está pensado para uso local con datos de prueba. Los análisis se registran como solicitudes en cola y los reportes como registros. La llamada a proveedores de IA queda pendiente.
+Los análisis se registran como solicitudes en cola y los reportes como registros. La llamada a proveedores de IA queda pendiente.
+
+## Cuentas y roles
+
+La primera cuenta se crea desde una terminal Bash con acceso a Docker. La contraseña debe tener entre 14 y 256 caracteres y se entrega por entrada estándar.
+
+```bash
+read -rs -p 'Contraseña inicial: ' clave && printf '\n'
+printf '%s\n' "$clave" | docker compose exec -T backend node dist/manage-user.js upsert admin@equipo.example ADMIN
+unset clave
+```
+
+Usa el mismo comando con un correo distinto para dar de alta a una persona o con un correo existente para restablecer su contraseña. `upsert` reemplaza la contraseña y los roles, reactiva la cuenta y revoca sus sesiones. Se pueden asignar varios roles escribiéndolos separados por espacios. El comando `node dist/manage-user.js disable correo` desactiva una cuenta y revoca sus sesiones.
+
+| Rol | Acceso |
+| --- | --- |
+| `ADMIN` | Gestionar roles y desactivar cuentas desde Usuarios. Leer auditoría. |
+| `ANALYST` | Gestionar activos, solicitudes de análisis, estados de hallazgos y registros de reportes. |
+| `AUDITOR` | Consultar auditoría, detalles e historial de hallazgos, reportes y QA. |
+| `VIEWER` | Consultar el tablero, los activos y el resumen de hallazgos. |
+
+Todos los usuarios autenticados ven el tablero, el inventario y el resumen de hallazgos del equipo. Los roles se combinan. El inicio de sesión crea una sesión de ocho horas mediante una cookie HttpOnly. Para uso interno fuera de localhost, sirve el panel mediante HTTPS y configura `SESSION_COOKIE_SECURE=true`.
 
 ## API principal (prefijo `/api/v1`)
-- `GET /dashboard` — score, conteos (fuente `db` o `memory`)
-- `GET /assets` / `POST /assets` (ANALYST, header `x-role`)
-- `GET /findings` / `GET /findings/:id` / `PATCH /findings/:id/status` (ANALYST)
-- `GET /scans` / `POST /scans` (ANALYST) — body `{ assetId, type }`
-- `GET /audit` — últimas 100 acciones
-- `GET /reports` / `POST /reports` (ANALYST) — `{ name, format: PDF|CSV|JSON }`
-- `GET /qa/:findingId` — plantilla/tests QA
-- `POST /intelligence/analyze` (ANALYST) — `{ findingId, provider: openai|claude }`
-- `GET /meta` — severidades, estados, ciclo de vida
 
-RBAC de demostración: envía `x-role: ADMIN|ANALYST|VIEWER` (sin header = VIEWER). Escritura requiere ANALYST+.
+- `GET /health` — salud del backend, público.
+- `POST /auth/login`, `GET /auth/session`, `POST /auth/logout` — inicio, consulta y cierre de sesión.
+- `GET /dashboard`, `GET /assets`, `GET /findings`, `GET /meta` — acceso autenticado.
+- `GET /findings/:id`, `GET /scans`, `GET /reports`, `GET /qa/:findingId` — analista o auditor.
+- `POST /assets`, `PATCH /findings/:id/status`, `POST /scans`, `POST /reports`, `POST /intelligence/analyze` — analista.
+- `GET /audit` — administrador o auditor.
+- `GET /users`, `PATCH /users/:id` — administrador.
+
+Las solicitudes de escritura requieren la cabecera `x-ghost-request: 1`. Las rutas protegidas usan la cookie de sesión.
 
 Estados: `NEW → CONFIRMED → IN_PROGRESS → FIXED → RETEST → RESOLVED` (alt: `FALSE_POSITIVE`, `ACCEPTED_RISK`).
 
@@ -38,7 +58,7 @@ Estados: `NEW → CONFIRMED → IN_PROGRESS → FIXED → RETEST → RESOLVED` (
 ```bash
 # Backend
 cd backend && npm ci --include=dev && npm test
-# Modo demo. Para usar PostgreSQL, configura DATABASE_URL antes de iniciar.
+# Configura DATABASE_URL y usa SESSION_COOKIE_SECURE=false solo para HTTP local.
 npm start
 
 # Frontend

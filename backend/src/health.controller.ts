@@ -1,5 +1,8 @@
 import { Controller, Get } from '@nestjs/common';
 
+import { Public } from './rbac';
+
+@Public()
 @Controller('health')
 export class HealthController {
   @Get()
