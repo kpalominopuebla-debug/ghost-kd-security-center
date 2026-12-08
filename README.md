@@ -44,13 +44,19 @@ Todos los usuarios autenticados ven el tablero, el inventario y el resumen de ha
 
 Desde **Assets**, un analista puede registrar sitios web, aplicaciones, tiendas y otros activos, y actualizar su ficha posteriormente. La URL admite HTTP y HTTPS. El responsable y el alcance autorizado son campos opcionales de inventario. El alcance documenta dominios, rutas y exclusiones acordadas. Las fichas anteriores siguen disponibles con sus datos previos.
 
+### Evidencia de certificados TLS
+
+En la ficha de un activo con URL, un analista puede pegar un certificado público PEM con **Registrar TLS**. El panel muestra si su nombre alternativo corresponde al host registrado y clasifica su vigencia, con un aviso a 30 días del vencimiento. Se conservan fechas, huella, host, coincidencia y la auditoría de la carga. Si cambia la URL de la ficha, la evidencia anterior se marca para actualización.
+
+La comprobación usa el archivo aportado. La cadena de confianza y el certificado servido en línea quedan fuera de esta verificación.
+
 ## API principal (prefijo `/api/v1`)
 
 - `GET /health` — salud del backend, público.
 - `POST /auth/login`, `GET /auth/session`, `POST /auth/logout` — inicio, consulta y cierre de sesión.
-- `GET /dashboard`, `GET /assets`, `GET /findings`, `GET /meta` — acceso autenticado.
+- `GET /dashboard`, `GET /assets`, `GET /findings`, `GET /certificates`, `GET /meta` — acceso autenticado.
 - `GET /findings/:id`, `GET /scans`, `GET /reports`, `GET /qa/:findingId` — analista o auditor.
-- `POST /assets`, `PATCH /assets/:id/inventory`, `PATCH /findings/:id/status`, `POST /scans`, `POST /reports`, `POST /intelligence/analyze` — analista.
+- `POST /assets`, `POST /assets/:id/certificate`, `PATCH /assets/:id/inventory`, `PATCH /findings/:id/status`, `POST /scans`, `POST /reports`, `POST /intelligence/analyze` — analista.
 - `GET /audit` — administrador o auditor.
 - `GET /users`, `PATCH /users/:id` — administrador.
 
