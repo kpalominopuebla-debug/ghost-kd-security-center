@@ -42,33 +42,30 @@ function riskScore(sev: string, cvss?: number, confidence?: number): number {
 export class SecurityController {
   @Get('dashboard')
   async dashboard() {
-    if (isDbReady() && getPool()) {
-      const pool = getPool()!;
-      const [{ rows: a }, { rows: f }] = await Promise.all([
-        pool.query('SELECT COUNT(*)::int AS c FROM assets WHERE active IS DISTINCT FROM FALSE'),
-        pool.query('SELECT severity, status, COUNT(*)::int AS c FROM findings GROUP BY severity, status'),
-      ]);
-      let open = 0;
-      const by: Record<string, number> = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 };
-      for (const r of f) {
-        if (!['RESOLVED', 'FALSE_POSITIVE'].includes(r.status)) {
-          open += r.c;
-          if (by[r.severity] !== undefined) by[r.severity] += r.c;
-        }
-      }
-      const score = Math.max(0, 100 - (by.CRITICAL * 15 + by.HIGH * 8 + by.MEDIUM * 3 + by.LOW * 1));
-      return { score, assets: a[0]?.c ?? 0, openFindings: open, critical: by.CRITICAL, high: by.HIGH, medium: by.MEDIUM, low: by.LOW, source: 'db' };
+    const pool = getPool();
+    const [assets, findings] = pool
+      ? await Promise.all([
+          pool.query('SELECT COUNT(*)::int AS c FROM assets WHERE active IS DISTINCT FROM FALSE').then(({ rows }) => rows[0].c as number),
+          pool.query<{ severity: string; status: string; count: number }>(
+            'SELECT severity, status, COUNT(*)::int AS count FROM findings GROUP BY severity, status',
+          ).then(({ rows }) => rows),
+        ])
+      : [memAssets.length, memFindings.map((finding) => ({ ...finding, count: 1 }))];
+
+    let openFindings = 0;
+    const counts = new Map<string, number>();
+    for (const finding of findings) {
+      if (['RESOLVED', 'FALSE_POSITIVE'].includes(finding.status)) continue;
+      openFindings += finding.count;
+      counts.set(finding.severity, (counts.get(finding.severity) ?? 0) + finding.count);
     }
-    return {
-      score: 78,
-      assets: memAssets.length,
-      openFindings: memFindings.filter((f) => !['RESOLVED', 'FALSE_POSITIVE'].includes(f.status)).length,
-      critical: memFindings.filter((f) => f.severity === 'CRITICAL').length,
-      high: memFindings.filter((f) => f.severity === 'HIGH').length,
-      medium: memFindings.filter((f) => f.severity === 'MEDIUM').length,
-      low: memFindings.filter((f) => f.severity === 'LOW').length,
-      source: 'memory',
-    };
+
+    const critical = counts.get('CRITICAL') ?? 0;
+    const high = counts.get('HIGH') ?? 0;
+    const medium = counts.get('MEDIUM') ?? 0;
+    const low = counts.get('LOW') ?? 0;
+    const score = Math.max(0, 100 - critical * 15 - high * 8 - medium * 3 - low);
+    return { score, assets, openFindings, critical, high, medium, low, source: pool ? 'db' : 'memory' };
   }
 
   @Get('assets')
@@ -93,7 +90,7 @@ export class SecurityController {
       await audit('asset.create', 'asset', id, body);
       return { id, ...body, status: 'CREATED' };
     }
-    const a = { id: `AST-${Date.now()}`, name: body.name, type: body.type, environment: body.environment ?? 'STAGING', risk: 'MEDIUM' };
+    const a = { id: `AST-${randomUUID()}`, name: body.name, type: body.type, environment: body.environment ?? 'STAGING', risk: 'MEDIUM' };
     memAssets.push(a);
     memAudit.unshift({ action: 'asset.create', resource: a.id, at: new Date().toISOString() });
     return a;
@@ -105,7 +102,7 @@ export class SecurityController {
       const { rows } = await getPool()!.query(
         'SELECT f.id, f.title, f.severity, f.status, f.confidence, f.cvss, a.name AS asset FROM findings f LEFT JOIN assets a ON a.id = f.asset_id ORDER BY f.created_at DESC LIMIT 200',
       );
-      return rows.map((r) => ({ ...r, riskScore: riskScore(r.severity, Number(r.cvss), Number(r.confidence)) }));
+      return rows.map((r) => ({ ...r, riskScore: riskScore(r.severity, r.cvss == null ? undefined : Number(r.cvss), r.confidence == null ? undefined : Number(r.confidence)) }));
     }
     return memFindings.map((f) => ({ ...f, riskScore: riskScore(f.severity, undefined, (f as any).confidence) }));
   }
@@ -174,7 +171,10 @@ export class SecurityController {
       await audit('scan.create', 'scan', id, body);
       return { id, assetId: body.assetId, type: scanType, status: 'QUEUED', createdAt: new Date().toISOString() };
     }
-    const s = { id: `SCAN-${Date.now()}`, assetId: body.assetId, type: scanType, status: 'QUEUED', createdAt: new Date().toISOString() };
+    if (!memAssets.some((asset) => asset.id === body.assetId)) {
+      throw new BadRequestException('assetId no existe');
+    }
+    const s = { id: `SCAN-${randomUUID()}`, assetId: body.assetId, type: scanType, status: 'QUEUED', createdAt: new Date().toISOString() };
     memScans.unshift(s);
     memAudit.unshift({ action: 'scan.create', resource: s.id, at: s.createdAt });
     return s;
@@ -206,12 +206,13 @@ export class SecurityController {
     if (!['PDF', 'CSV', 'JSON'].includes(format)) throw new BadRequestException('format debe ser PDF, CSV o JSON');
     if (isDbReady() && getPool()) {
       const id = randomUUID();
-      await getPool()!.query('INSERT INTO reports(id, name, format, status) VALUES ($1,$2,$3,$4)', [id, body.name, format, 'READY']);
+      await getPool()!.query('INSERT INTO reports(id, name, format, status) VALUES ($1,$2,$3,$4)', [id, body.name, format, 'PENDING']);
       await audit('report.create', 'report', id, body);
-      return { id, name: body.name, format, status: 'READY' };
+      return { id, name: body.name, format, status: 'PENDING' };
     }
-    const r = { id: `REP-${Date.now()}`, name: body.name, format, status: 'READY' };
+    const r = { id: `REP-${randomUUID()}`, name: body.name, format, status: 'PENDING' };
     memReports.unshift(r);
+    memAudit.unshift({ action: 'report.create', resource: r.id, at: new Date().toISOString() });
     return r;
   }
 

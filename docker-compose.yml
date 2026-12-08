@@ -1,17 +1,16 @@
 services:
   db:
-    image: postgres:16-alpine
+    build: ./db
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-ghost_kd}
       POSTGRES_USER: ${POSTGRES_USER:-ghost_kd}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - ghost_kd_pg:/var/lib/postgresql/data
-      - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ghost_kd}"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -19,25 +18,36 @@ services:
   backend:
     build: ./backend
     environment:
-      DATABASE_URL: ${DATABASE_URL:-postgresql://ghost_kd:change_me@db:5432/ghost_kd}
+      DATABASE_URL: ${DATABASE_URL:-}
+      PGHOST: db
+      PGDATABASE: ${POSTGRES_DB:-ghost_kd}
+      PGUSER: ${POSTGRES_USER:-ghost_kd}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-change_me}
       PORT: 3001
       AI_ENABLED: ${AI_ENABLED:-false}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     ports:
-      - "3001:3001"
+      - "127.0.0.1:${BACKEND_PORT:-3001}:3001"
     depends_on:
       db:
         condition: service_healthy
 
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/api/v1/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   frontend:
     build: ./frontend
     environment:
-      NUXT_PUBLIC_API_BASE: http://backend:3001/api/v1
+      NUXT_API_ORIGIN: http://backend:3001
     ports:
-      - "3000:3000"
+      - "${FRONTEND_BIND:-127.0.0.1}:${FRONTEND_PORT:-3000}:3000"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
 
 volumes:
   ghost_kd_pg:
