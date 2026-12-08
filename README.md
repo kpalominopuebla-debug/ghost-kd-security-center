@@ -50,6 +50,10 @@ En la ficha de un activo con URL, un analista puede pegar un certificado públic
 
 La comprobación usa el archivo aportado. La cadena de confianza y el certificado servido en línea quedan fuera de esta verificación.
 
+## Hallazgos manuales
+
+Desde **Assets**, un analista puede seleccionar **Nuevo hallazgo** en la ficha de un activo e indicar título, severidad, evidencia, impacto y recomendación. El hallazgo se registra en estado `NEW`, cuenta en el tablero y se incluye en los reportes nuevos. Los analistas y auditores pueden consultar los detalles desde **Findings**. La auditoría identifica a quien lo registró.
+
 ## Reportes
 
 En **Reports**, un analista puede generar un archivo JSON con una instantánea del inventario, los hallazgos y los metadatos TLS. Los analistas y auditores pueden descargar el archivo guardado. Los cambios posteriores se reflejan al generar otro reporte. Los registros anteriores sin archivo siguen visibles. La exportación disponible es JSON.
@@ -60,7 +64,7 @@ En **Reports**, un analista puede generar un archivo JSON con una instantánea d
 - `POST /auth/login`, `GET /auth/session`, `POST /auth/logout` — inicio, consulta y cierre de sesión.
 - `GET /dashboard`, `GET /assets`, `GET /findings`, `GET /certificates`, `GET /meta` — acceso autenticado.
 - `GET /findings/:id`, `GET /scans`, `GET /reports`, `GET /reports/:id/download`, `GET /qa/:findingId` — analista o auditor.
-- `POST /assets`, `POST /assets/:id/certificate`, `PATCH /assets/:id/inventory`, `PATCH /findings/:id/status`, `POST /scans`, `POST /reports`, `POST /intelligence/analyze` — analista.
+- `POST /assets`, `POST /assets/:id/findings`, `POST /assets/:id/certificate`, `PATCH /assets/:id/inventory`, `PATCH /findings/:id/status`, `POST /scans`, `POST /reports`, `POST /intelligence/analyze` — analista.
 - `GET /audit` — administrador o auditor.
 - `GET /users`, `PATCH /users/:id` — administrador.
 

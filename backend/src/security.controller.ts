@@ -10,6 +10,7 @@ import {
   Post,
   Req,
   Res,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { audit, getPool, isDbReady } from './database';
@@ -35,7 +36,7 @@ interface AssetDetails {
 
 const assetColumns = 'id, name, type, environment, url, owner_name AS owner, authorized_scope AS "authorizedScope"';
 
-function assetText(value: unknown, field: string, max: number) {
+function boundedText(value: unknown, field: string, max: number) {
   if (value === undefined || value === null) return null;
   if (typeof value !== 'string' || value.length > max) {
     throw new BadRequestException(`${field} debe ser texto de hasta ${max} caracteres`);
@@ -44,7 +45,7 @@ function assetText(value: unknown, field: string, max: number) {
 }
 
 function assetDetails(body: AssetInput): AssetDetails {
-  const url = assetText(body?.url, 'URL', 2048);
+  const url = boundedText(body?.url, 'URL', 2048);
   if (url) {
     let parsed: URL;
     try {
@@ -58,8 +59,8 @@ function assetDetails(body: AssetInput): AssetDetails {
   }
   return {
     url,
-    owner: assetText(body?.owner, 'Responsable', 160),
-    authorizedScope: assetText(body?.authorizedScope, 'Alcance autorizado', 2000),
+    owner: boundedText(body?.owner, 'Responsable', 160),
+    authorizedScope: boundedText(body?.authorizedScope, 'Alcance autorizado', 2000),
   };
 }
 
@@ -131,10 +132,10 @@ export class SecurityController {
   @Roles('ANALYST')
   @Post('assets')
   async createAsset(@Body() body: AssetInput, @Req() req?: SessionRequest) {
-    const name = assetText(body?.name, 'Nombre', 200);
-    const type = assetText(body?.type, 'Tipo', 40);
+    const name = boundedText(body?.name, 'Nombre', 200);
+    const type = boundedText(body?.type, 'Tipo', 40);
     if (!name || !type) throw new BadRequestException('Nombre y tipo son obligatorios');
-    const environment = assetText(body.environment, 'Entorno', 40) ?? 'STAGING';
+    const environment = boundedText(body.environment, 'Entorno', 40) ?? 'STAGING';
     const details = assetDetails(body);
     const pool = getPool();
     if (pool) {
@@ -164,7 +165,7 @@ export class SecurityController {
       throw new BadRequestException('Indica al menos un campo del inventario');
     }
     const details = assetDetails(body);
-    const environment = assetText(body.environment, 'Entorno', 40);
+    const environment = boundedText(body.environment, 'Entorno', 40);
     if (body.environment !== undefined && !environment) {
       throw new BadRequestException('El entorno no puede quedar vacío');
     }
@@ -201,6 +202,43 @@ export class SecurityController {
     if (environment) asset.environment = environment;
     memAudit.unshift({ action: 'asset.inventory.update', resource: id, at: new Date().toISOString() });
     return asset;
+  }
+
+  @Roles('ANALYST')
+  @Post('assets/:id/findings')
+  async createManualFinding(
+    @Param('id', new ParseUUIDPipe()) assetId: string,
+    @Body() body: { title?: unknown; severity?: unknown; evidence?: unknown; impact?: unknown; recommendation?: unknown },
+    @Req() req: SessionRequest,
+  ) {
+    const title = boundedText(body?.title, 'Título', 300);
+    const severity = boundedText(body?.severity, 'Severidad', 30)?.toUpperCase();
+    if (!title) throw new BadRequestException('El título es obligatorio');
+    if (!severity || !SEVERITIES.includes(severity)) {
+      throw new BadRequestException('Selecciona una severidad válida');
+    }
+    const evidence = boundedText(body.evidence, 'Evidencia', 8000);
+    const impact = boundedText(body.impact, 'Impacto', 4000);
+    const recommendation = boundedText(body.recommendation, 'Recomendación', 4000);
+
+    const pool = getPool();
+    if (!pool) throw new ServiceUnavailableException('El registro de hallazgos requiere PostgreSQL');
+    const { rows: [finding] } = await pool.query(
+      `WITH target AS (
+         SELECT id FROM assets WHERE id = $2 AND active FOR SHARE
+       ), created AS (
+         INSERT INTO findings(id, asset_id, title, severity, status, evidence, impact, recommendation)
+         SELECT $1, id, $3, $4, 'NEW', $5, $6, $7 FROM target
+         RETURNING id, asset_id, title, severity, status, created_at
+       ), logged AS (
+         INSERT INTO audit_logs(actor_id, action, resource_type, resource_id, metadata)
+         SELECT $8, 'finding.create', 'finding', id::text,
+           jsonb_build_object('assetId', asset_id, 'severity', severity) FROM created
+       ) SELECT * FROM created`,
+      [randomUUID(), assetId, title, severity, evidence, impact, recommendation, req.identity?.id],
+    );
+    if (!finding) throw new NotFoundException('El activo no existe o está inactivo');
+    return finding;
   }
 
   @Get('findings')
@@ -332,9 +370,9 @@ export class SecurityController {
   @Roles('ANALYST')
   @Post('reports')
   async createReport(@Body() body: { name?: unknown; format?: unknown }, @Req() req?: SessionRequest) {
-    const name = assetText(body?.name, 'Nombre', 200);
+    const name = boundedText(body?.name, 'Nombre', 200);
     if (!name) throw new BadRequestException('El nombre es obligatorio');
-    const format = (assetText(body?.format, 'Formato', 20) ?? 'PDF').toUpperCase();
+    const format = (boundedText(body?.format, 'Formato', 20) ?? 'PDF').toUpperCase();
     if (!['PDF', 'CSV', 'JSON'].includes(format)) throw new BadRequestException('format debe ser PDF, CSV o JSON');
     if (isDbReady() && getPool()) {
       const id = randomUUID();
