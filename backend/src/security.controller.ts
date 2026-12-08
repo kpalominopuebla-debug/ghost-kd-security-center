@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Get,
+  NotFoundException,
   Param,
   Patch,
   Post,
@@ -14,7 +15,52 @@ import { Roles } from './rbac';
 import type { SessionRequest } from './rbac';
 
 // Datos demo cuando no hay DB (primer arranque sin postgres)
-const memAssets = [
+interface AssetInput {
+  name?: unknown;
+  type?: unknown;
+  environment?: unknown;
+  url?: unknown;
+  owner?: unknown;
+  authorizedScope?: unknown;
+}
+
+interface AssetDetails {
+  url?: string | null;
+  owner?: string | null;
+  authorizedScope?: string | null;
+}
+
+const assetColumns = 'id, name, type, environment, url, owner_name AS owner, authorized_scope AS "authorizedScope"';
+
+function assetText(value: unknown, field: string, max: number) {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string' || value.length > max) {
+    throw new BadRequestException(`${field} debe ser texto de hasta ${max} caracteres`);
+  }
+  return value.trim() || null;
+}
+
+function assetDetails(body: AssetInput): AssetDetails {
+  const url = assetText(body?.url, 'URL', 2048);
+  if (url) {
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      throw new BadRequestException('Introduce una URL HTTP o HTTPS válida');
+    }
+    if (!/^https?:\/\//i.test(url) || !parsed.hostname || parsed.username || parsed.password) {
+      throw new BadRequestException('Usa una URL HTTP o HTTPS sin credenciales');
+    }
+  }
+  return {
+    url,
+    owner: assetText(body?.owner, 'Responsable', 160),
+    authorizedScope: assetText(body?.authorizedScope, 'Alcance autorizado', 2000),
+  };
+}
+
+const memAssets: Array<AssetDetails & { id: string; name: string; type: string; environment: string; risk: string }> = [
   { id: 'AST-001', name: 'Portal Web Principal', type: 'WEB', environment: 'STAGING', risk: 'MEDIUM' },
   { id: 'AST-002', name: 'API Principal', type: 'API', environment: 'STAGING', risk: 'MEDIUM' },
 ];
@@ -73,7 +119,7 @@ export class SecurityController {
   @Get('assets')
   async getAssets() {
     if (isDbReady() && getPool()) {
-      const { rows } = await getPool()!.query('SELECT id, name, type, environment FROM assets ORDER BY created_at DESC LIMIT 200');
+      const { rows } = await getPool()!.query(`SELECT ${assetColumns} FROM assets ORDER BY created_at DESC LIMIT 200`);
       return rows;
     }
     return memAssets;
@@ -81,21 +127,77 @@ export class SecurityController {
 
   @Roles('ANALYST')
   @Post('assets')
-  async createAsset(@Body() body: { name: string; type: string; environment?: string; url?: string }, @Req() req?: SessionRequest) {
-    if (!body?.name || !body?.type) throw new BadRequestException('name y type son obligatorios');
-    if (isDbReady() && getPool()) {
+  async createAsset(@Body() body: AssetInput, @Req() req?: SessionRequest) {
+    const name = assetText(body?.name, 'Nombre', 200);
+    const type = assetText(body?.type, 'Tipo', 40);
+    if (!name || !type) throw new BadRequestException('Nombre y tipo son obligatorios');
+    const environment = assetText(body.environment, 'Entorno', 40) ?? 'STAGING';
+    const details = assetDetails(body);
+    const pool = getPool();
+    if (pool) {
       const id = randomUUID();
-      await getPool()!.query(
-        'INSERT INTO assets(id, name, type, environment, url) VALUES ($1,$2,$3,$4,$5)',
-        [id, body.name, body.type, body.environment ?? 'STAGING', (body as any).url ?? null],
+      const { rows: [asset] } = await pool.query(
+        `WITH created AS (
+           INSERT INTO assets(id, name, type, environment, url, owner_name, authorized_scope)
+           VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *
+         ), logged AS (
+           INSERT INTO audit_logs(actor_id, action, resource_type, resource_id)
+           SELECT $8, 'asset.create', 'asset', id::text FROM created
+         ) SELECT ${assetColumns} FROM created`,
+        [id, name, type, environment, details.url, details.owner, details.authorizedScope, req?.identity?.id],
       );
-      await audit('asset.create', 'asset', id, body, req?.identity?.id);
-      return { id, ...body, status: 'CREATED' };
+      return { ...asset, status: 'CREATED' };
     }
-    const a = { id: `AST-${randomUUID()}`, name: body.name, type: body.type, environment: body.environment ?? 'STAGING', risk: 'MEDIUM' };
-    memAssets.push(a);
-    memAudit.unshift({ action: 'asset.create', resource: a.id, at: new Date().toISOString() });
-    return a;
+    const asset = { id: `AST-${randomUUID()}`, name, type, environment, ...details, risk: 'MEDIUM' };
+    memAssets.push(asset);
+    memAudit.unshift({ action: 'asset.create', resource: asset.id, at: new Date().toISOString() });
+    return asset;
+  }
+
+  @Roles('ANALYST')
+  @Patch('assets/:id/inventory')
+  async updateAssetInventory(@Param('id') id: string, @Body() body: AssetInput, @Req() req?: SessionRequest) {
+    if (!body || !['url', 'owner', 'authorizedScope', 'environment'].some(key => Object.hasOwn(body, key))) {
+      throw new BadRequestException('Indica al menos un campo del inventario');
+    }
+    const details = assetDetails(body);
+    const environment = assetText(body.environment, 'Entorno', 40);
+    if (body.environment !== undefined && !environment) {
+      throw new BadRequestException('El entorno no puede quedar vacío');
+    }
+
+    const pool = getPool();
+    if (pool) {
+      if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) {
+        throw new NotFoundException('El activo no existe');
+      }
+      const { rows: [asset] } = await pool.query(
+        `WITH updated AS (
+           UPDATE assets SET
+             url = CASE WHEN $2 THEN $3 ELSE url END,
+             owner_name = CASE WHEN $4 THEN $5 ELSE owner_name END,
+             authorized_scope = CASE WHEN $6 THEN $7 ELSE authorized_scope END,
+             environment = COALESCE($8, environment)
+           WHERE id = $1 RETURNING *
+         ), logged AS (
+           INSERT INTO audit_logs(actor_id, action, resource_type, resource_id)
+           SELECT $9, 'asset.inventory.update', 'asset', id::text FROM updated
+         ) SELECT ${assetColumns} FROM updated`,
+        [id, body.url !== undefined, details.url, body.owner !== undefined, details.owner,
+          body.authorizedScope !== undefined, details.authorizedScope, environment, req?.identity?.id],
+      );
+      if (!asset) throw new NotFoundException('El activo no existe');
+      return asset;
+    }
+
+    const asset = memAssets.find(item => item.id === id);
+    if (!asset) throw new NotFoundException('El activo no existe');
+    if (body.url !== undefined) asset.url = details.url;
+    if (body.owner !== undefined) asset.owner = details.owner;
+    if (body.authorizedScope !== undefined) asset.authorizedScope = details.authorizedScope;
+    if (environment) asset.environment = environment;
+    memAudit.unshift({ action: 'asset.inventory.update', resource: id, at: new Date().toISOString() });
+    return asset;
   }
 
   @Get('findings')

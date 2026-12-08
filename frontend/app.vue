@@ -30,7 +30,7 @@
       <header>
         <div><div class="eyebrow">SECURITY CENTER · {{ session.roles.join(' · ') }}</div><h1>{{ tab }}</h1><p>{{ subtitle }}</p></div>
         <button v-if="tab==='Scans'" :disabled="!scanAsset || !canWrite" @click="runScan">+ Nuevo análisis</button>
-        <button v-if="tab==='Assets'" :disabled="!canWrite" @click="showAssetForm=!showAssetForm">+ Nuevo activo</button>
+        <button v-if="tab==='Assets'" :disabled="!canWrite" @click="openAssetForm()">+ Nuevo activo</button>
         <button v-if="tab==='Reports'" :disabled="!canWrite" @click="createReport">+ Registrar reporte</button>
       </header>
 
@@ -63,13 +63,37 @@
       </section>
 
       <section v-if="tab==='Assets'" class="panel">
-        <div v-if="showAssetForm" class="form">
-          <input v-model="newAsset.name" placeholder="Nombre (ej: Mi App)" />
-          <select v-model="newAsset.type"><option>WEB</option><option>API</option><option>MOBILE</option><option>INFRA</option></select>
-          <input v-model="newAsset.environment" placeholder="Entorno (STAGING/PROD)" />
-          <button @click="createAsset">Guardar</button>
+        <form v-if="showAssetForm && canWrite" class="form inventory-form" @submit.prevent="saveAsset">
+          <label v-if="!editAssetId">Nombre <input v-model="assetForm.name" maxlength="200" required /></label>
+          <label v-if="!editAssetId"><span id="inventory-type-label">Tipo</span>
+            <select v-model="assetForm.type" aria-labelledby="inventory-type-label">
+              <option value="WEB">Sitio web</option>
+              <option value="APP">Aplicación web</option>
+              <option value="STORE">Tienda en línea</option>
+              <option value="API">API</option>
+              <option value="MOBILE">Aplicación móvil</option>
+              <option value="INFRA">Infraestructura</option>
+            </select>
+          </label>
+          <label>Entorno <input v-model="assetForm.environment" maxlength="40" placeholder="DEV, STAGING o PROD" /></label>
+          <label>URL <input v-model="assetForm.url" type="url" maxlength="2048" placeholder="https://ejemplo.com" /></label>
+          <label>Responsable <input v-model="assetForm.owner" maxlength="160" placeholder="Equipo o persona responsable" /></label>
+          <label class="scope-field">Alcance autorizado
+            <textarea v-model="assetForm.authorizedScope" maxlength="2000" rows="3" placeholder="Dominios, rutas y exclusiones acordadas"></textarea>
+          </label>
+          <button :disabled="savingAsset">Guardar activo</button>
+          <button type="button" class="secondary" @click="showAssetForm = false">Cancelar</button>
+        </form>
+        <p v-if="!assets.length">Aún no hay activos registrados.</p>
+        <div v-for="a in assets" :key="a.id" class="finding inventory-entry">
+          <div>
+            <b>{{ a.name }}</b><small>{{ a.type }} · {{ a.environment || 'Entorno sin registrar' }}</small>
+            <small v-if="a.url">{{ a.url }}</small>
+            <small>Responsable: {{ a.owner || 'Sin asignar' }}</small>
+            <small class="inventory-scope">Alcance autorizado: {{ a.authorizedScope || 'Sin registrar' }}</small>
+          </div>
+          <button v-if="canWrite" type="button" class="secondary" @click="openAssetForm(a)">Editar ficha</button>
         </div>
-        <div v-for="a in assets" :key="a.id" class="finding"><div><b>{{ a.name }}</b><small>{{ a.id }} · {{ a.type }} · {{ a.environment }}</small></div></div>
       </section>
 
       <section v-if="tab==='Findings'" class="panel">
@@ -155,7 +179,11 @@ const tabs = computed(() => [
 const tab = ref('Dashboard')
 const error = ref('')
 const dashboard = ref<any>({})
-const assets = ref<any[]>([])
+type Asset = {
+  id: string; name: string; type: string; environment: string | null;
+  url?: string | null; owner?: string | null; authorizedScope?: string | null;
+}
+const assets = ref<Asset[]>([])
 const findings = ref<any[]>([])
 const scans = ref<any[]>([])
 const reports = ref<any[]>([])
@@ -163,7 +191,9 @@ const auditLogs = ref<any[]>([])
 const statuses = ['NEW','CONFIRMED','IN_PROGRESS','FIXED','RETEST','RESOLVED','FALSE_POSITIVE','ACCEPTED_RISK']
 const statusFilter = ref('')
 const showAssetForm = ref(false)
-const newAsset = ref({ name:'', type:'WEB', environment:'STAGING' })
+const editAssetId = ref('')
+const savingAsset = ref(false)
+const assetForm = reactive({ name: '', type: 'WEB', environment: 'STAGING', url: '', owner: '', authorizedScope: '' })
 const scanAsset = ref(''); const scanType = ref('WEB')
 const aiFinding = ref(''); const aiProvider = ref('openai'); const aiMsg = ref('')
 
@@ -234,7 +264,7 @@ async function load() {
       canAudit.value ? request('audit') : [],
     ])
     if (session.value !== currentSession) return
-    dashboard.value = d; assets.value = a as any[]; findings.value = f as any[]
+    dashboard.value = d; assets.value = a as Asset[]; findings.value = f as any[]
     scans.value = s as any[]; reports.value = r as any[]; auditLogs.value = au as any[]
     if (findings.value[0]) aiFinding.value = findings.value[0].id
     if (!assets.value.some(asset => asset.id === scanAsset.value)) {
@@ -259,9 +289,39 @@ async function runScan() {
   try { await request(`scans`, { method:'POST', body:{ assetId: scanAsset.value, type: scanType.value } }); await load() }
   catch(e:any){ error.value = e?.data?.message || 'No se pudo registrar la solicitud.' }
 }
-async function createAsset() {
-  try { await request(`assets`, { method:'POST', body: newAsset.value }); showAssetForm.value=false; newAsset.value={name:'',type:'WEB',environment:'STAGING'}; await load() }
-  catch(e:any){ error.value = e?.data?.message || 'Error al crear activo (requiere ANALYST).' }
+function openAssetForm(asset?: Asset) {
+  editAssetId.value = asset?.id ?? ''
+  Object.assign(assetForm, {
+    name: asset?.name ?? '',
+    type: asset?.type ?? 'WEB',
+    environment: asset ? asset.environment ?? '' : 'STAGING',
+    url: asset?.url ?? '',
+    owner: asset?.owner ?? '',
+    authorizedScope: asset?.authorizedScope ?? '',
+  })
+  error.value = ''
+  showAssetForm.value = true
+}
+
+async function saveAsset() {
+  if (savingAsset.value) return
+  savingAsset.value = true
+  error.value = ''
+  try {
+    const { url, owner, authorizedScope, environment } = assetForm
+    const details = { url, owner, authorizedScope, ...(environment.trim() ? { environment } : {}) }
+    if (editAssetId.value) {
+      await request(`assets/${editAssetId.value}/inventory`, { method: 'PATCH', body: details })
+    } else {
+      await request('assets', { method: 'POST', body: { ...details, name: assetForm.name, type: assetForm.type } })
+    }
+    showAssetForm.value = false
+    await load()
+  } catch (e: any) {
+    error.value = e?.data?.message || 'No se pudo guardar la ficha.'
+  } finally {
+    savingAsset.value = false
+  }
 }
 async function changeStatus(f:any) {
   try { await request(`findings/${f.id}/status`, { method:'PATCH', body:{ status: f.status } }); await load() }
@@ -292,6 +352,13 @@ watch(tab, load)
 </script>
 
 <style>
+.inventory-form { align-items: end; flex-wrap: wrap; }
+.inventory-form label { display: grid; gap: 5px; }
+.inventory-form .scope-field { flex-basis: 100%; }
+.inventory-form textarea { width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: 7px; font: inherit; }
+.inventory-entry > div { min-width: 0; overflow-wrap: anywhere; }
+.inventory-scope { white-space: pre-wrap; }
+
 .login { min-height: 100vh; display: grid; place-content: center; padding: 24px; }
 .login form { display: grid; gap: 12px; width: min(360px, 90vw); }
 .login h1 { margin: 0 0 8px; }
