@@ -1,0 +1,3 @@
+ALTER TABLE findings
+  ADD COLUMN IF NOT EXISTS remediation_owner VARCHAR(160),
+  ADD COLUMN IF NOT EXISTS due_date DATE;

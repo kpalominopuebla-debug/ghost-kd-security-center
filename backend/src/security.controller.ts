@@ -242,11 +242,66 @@ export class SecurityController {
     return finding;
   }
 
+  @Roles('ANALYST')
+  @Patch('findings/:id/follow-up')
+  async updateFindingFollowUp(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() body: { owner?: unknown; dueDate?: unknown },
+    @Req() req: SessionRequest,
+  ) {
+    const setOwner = body?.owner !== undefined;
+    const setDate = body?.dueDate !== undefined;
+    if (!setOwner && !setDate) throw new BadRequestException('Indica un responsable o una fecha objetivo');
+
+    const owner = boundedText(body?.owner, 'Responsable', 160);
+    const dueDate = body?.dueDate;
+    if (dueDate !== undefined && dueDate !== null) {
+      if (typeof dueDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || dueDate.startsWith('0000')) {
+        throw new BadRequestException('Usa una fecha válida con formato AAAA-MM-DD');
+      }
+      const date = new Date(`${dueDate}T00:00:00Z`);
+      if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== dueDate) {
+        throw new BadRequestException('Usa una fecha válida con formato AAAA-MM-DD');
+      }
+    }
+
+    const pool = getPool();
+    if (!pool) throw new ServiceUnavailableException('El seguimiento requiere PostgreSQL');
+    const { rows: [updated] } = await pool.query(
+      `WITH previous AS (
+         SELECT id, remediation_owner, due_date FROM findings WHERE id = $1 FOR UPDATE
+       ), changed AS (
+         UPDATE findings f SET
+           remediation_owner = CASE WHEN $2 THEN $3 ELSE f.remediation_owner END,
+           due_date = CASE WHEN $4 THEN $5::date ELSE f.due_date END,
+           updated_at = NOW()
+         FROM previous p WHERE f.id = p.id
+         RETURNING f.id, f.remediation_owner, f.due_date,
+           p.remediation_owner AS old_owner, p.due_date AS old_date
+       ), logged AS (
+         INSERT INTO audit_logs(actor_id, action, resource_type, resource_id, metadata)
+         SELECT $6, 'finding.follow_up', 'finding', id::text, jsonb_build_object(
+           'from', jsonb_build_object('owner', old_owner, 'dueDate', old_date),
+           'to', jsonb_build_object('owner', remediation_owner, 'dueDate', due_date)
+         ) FROM changed
+       )
+       SELECT id, remediation_owner AS owner, due_date::text AS "dueDate" FROM changed`,
+      [id, setOwner, owner, setDate, dueDate, req.identity?.id],
+    );
+    if (!updated) throw new NotFoundException('El hallazgo no existe');
+    return updated;
+  }
+
   @Get('findings')
   async getFindings() {
     if (isDbReady() && getPool()) {
       const { rows } = await getPool()!.query(
-        'SELECT f.id, f.title, f.severity, f.status, f.confidence, f.cvss, a.name AS asset FROM findings f LEFT JOIN assets a ON a.id = f.asset_id ORDER BY f.created_at DESC LIMIT 200',
+        `SELECT f.id, f.title, f.severity, f.status, f.confidence, f.cvss, a.name AS asset,
+           f.remediation_owner AS owner, f.due_date::text AS "dueDate",
+           COALESCE(f.due_date < (NOW() AT TIME ZONE 'UTC')::date
+             AND f.status NOT IN ('RESOLVED', 'FALSE_POSITIVE', 'ACCEPTED_RISK'), FALSE) AS overdue
+         FROM findings f LEFT JOIN assets a ON a.id = f.asset_id
+         ORDER BY f.created_at DESC, f.id LIMIT 200`,
       );
       return rows.map((r) => ({ ...r, riskScore: riskScore(r.severity, r.cvss == null ? undefined : Number(r.cvss), r.confidence == null ? undefined : Number(r.confidence)) }));
     }

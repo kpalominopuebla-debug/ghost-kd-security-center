@@ -6,7 +6,7 @@ export const insertJsonReport = `
         FROM (SELECT id, name, type, environment, active, url, owner_name AS owner,
           authorized_scope AS "authorizedScope" FROM assets) a), '[]'::jsonb) AS assets,
       COALESCE((SELECT jsonb_agg(to_jsonb(f) ORDER BY f.created_at, f.id)
-        FROM (SELECT id, asset_id, title, severity, status, cvss, confidence,
+        FROM (SELECT id, asset_id, title, severity, status, cvss, confidence, remediation_owner AS owner, due_date,
           created_at, updated_at FROM findings) f), '[]'::jsonb) AS findings,
       COALESCE((SELECT jsonb_agg(to_jsonb(c) ORDER BY c.asset_id)
         FROM (SELECT c.asset_id, c.hostname, c.hostname_matches, c.valid_from, c.valid_until,
