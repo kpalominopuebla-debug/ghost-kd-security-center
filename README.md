@@ -17,7 +17,7 @@ GHOST KD es un security-center fundacional: frontend **Nuxt 3 + Quasar**, backen
 
 El navegador usa `/api/v1` desde el mismo origen del panel. Nuxt reenvía las solicitudes a NestJS. En Docker, PostgreSQL inicia el esquema desde `db/schema.sql` cuando el volumen es nuevo. Si usas una base externa, aplica el esquema antes de iniciar el backend. El backend aplica la migración de acceso al arrancar, también sobre volúmenes existentes. El inicio de sesión requiere PostgreSQL.
 
-Los análisis se registran como solicitudes en cola y los reportes como registros. La llamada a proveedores de IA queda pendiente.
+Los análisis se registran como solicitudes en cola. La llamada a proveedores de IA queda pendiente.
 
 ## Cuentas y roles
 
@@ -50,12 +50,16 @@ En la ficha de un activo con URL, un analista puede pegar un certificado públic
 
 La comprobación usa el archivo aportado. La cadena de confianza y el certificado servido en línea quedan fuera de esta verificación.
 
+## Reportes
+
+En **Reports**, un analista puede generar un archivo JSON con una instantánea del inventario, los hallazgos y los metadatos TLS. Los analistas y auditores pueden descargar el archivo guardado. Los cambios posteriores se reflejan al generar otro reporte. Los registros anteriores sin archivo siguen visibles. La exportación disponible es JSON.
+
 ## API principal (prefijo `/api/v1`)
 
 - `GET /health` — salud del backend, público.
 - `POST /auth/login`, `GET /auth/session`, `POST /auth/logout` — inicio, consulta y cierre de sesión.
 - `GET /dashboard`, `GET /assets`, `GET /findings`, `GET /certificates`, `GET /meta` — acceso autenticado.
-- `GET /findings/:id`, `GET /scans`, `GET /reports`, `GET /qa/:findingId` — analista o auditor.
+- `GET /findings/:id`, `GET /scans`, `GET /reports`, `GET /reports/:id/download`, `GET /qa/:findingId` — analista o auditor.
 - `POST /assets`, `POST /assets/:id/certificate`, `PATCH /assets/:id/inventory`, `PATCH /findings/:id/status`, `POST /scans`, `POST /reports`, `POST /intelligence/analyze` — analista.
 - `GET /audit` — administrador o auditor.
 - `GET /users`, `PATCH /users/:id` — administrador.

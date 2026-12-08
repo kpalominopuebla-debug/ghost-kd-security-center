@@ -5,12 +5,15 @@ import {
   Get,
   NotFoundException,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Req,
+  Res,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { audit, getPool, isDbReady } from './database';
+import { insertJsonReport } from './report-snapshot';
 import { Roles } from './rbac';
 import type { SessionRequest } from './rbac';
 
@@ -318,7 +321,9 @@ export class SecurityController {
   @Get('reports')
   async listReports() {
     if (isDbReady() && getPool()) {
-      const { rows } = await getPool()!.query('SELECT * FROM reports ORDER BY created_at DESC LIMIT 50');
+      const { rows } = await getPool()!.query(
+        'SELECT id, name, format, status, created_at, snapshot IS NOT NULL AS downloadable FROM reports ORDER BY created_at DESC, id LIMIT 50',
+      );
       return rows;
     }
     return memReports;
@@ -326,20 +331,41 @@ export class SecurityController {
 
   @Roles('ANALYST')
   @Post('reports')
-  async createReport(@Body() body: { name: string; format?: string }, @Req() req?: SessionRequest) {
-    if (!body?.name) throw new BadRequestException('name es obligatorio');
-    const format = (body.format ?? 'PDF').toUpperCase();
+  async createReport(@Body() body: { name?: unknown; format?: unknown }, @Req() req?: SessionRequest) {
+    const name = assetText(body?.name, 'Nombre', 200);
+    if (!name) throw new BadRequestException('El nombre es obligatorio');
+    const format = (assetText(body?.format, 'Formato', 20) ?? 'PDF').toUpperCase();
     if (!['PDF', 'CSV', 'JSON'].includes(format)) throw new BadRequestException('format debe ser PDF, CSV o JSON');
     if (isDbReady() && getPool()) {
       const id = randomUUID();
-      await getPool()!.query('INSERT INTO reports(id, name, format, status) VALUES ($1,$2,$3,$4)', [id, body.name, format, 'PENDING']);
+      if (format === 'JSON') {
+        const { rows: [report] } = await getPool()!.query(insertJsonReport, [id, name, req?.identity?.id]);
+        return report;
+      }
+      await getPool()!.query('INSERT INTO reports(id, name, format, status) VALUES ($1,$2,$3,$4)', [id, name, format, 'PENDING']);
       await audit('report.create', 'report', id, body, req?.identity?.id);
-      return { id, name: body.name, format, status: 'PENDING' };
+      return { id, name, format, status: 'PENDING', downloadable: false };
     }
-    const r = { id: `REP-${randomUUID()}`, name: body.name, format, status: 'PENDING' };
+    const r = { id: `REP-${randomUUID()}`, name, format, status: 'PENDING', downloadable: false };
     memReports.unshift(r);
     memAudit.unshift({ action: 'report.create', resource: r.id, at: new Date().toISOString() });
     return r;
+  }
+
+  @Roles('ANALYST', 'AUDITOR')
+  @Get('reports/:id/download')
+  async downloadReport(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Res({ passthrough: true }) response: { setHeader(name: string, value: string): void },
+  ) {
+    const result = await getPool()?.query(
+      "SELECT snapshot FROM reports WHERE id = $1 AND format = 'JSON' AND status = 'READY' AND snapshot IS NOT NULL",
+      [id],
+    );
+    const snapshot = result?.rows[0]?.snapshot;
+    if (!snapshot) throw new NotFoundException('Este reporte no tiene un archivo disponible');
+    response.setHeader('Content-Disposition', `attachment; filename="ghost-kd-reporte-${id}.json"`);
+    return snapshot;
   }
 
   @Roles('ANALYST', 'AUDITOR')
