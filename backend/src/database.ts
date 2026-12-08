@@ -17,7 +17,7 @@ export async function initDb() {
       await client.query('BEGIN');
       await client.query('SELECT pg_advisory_xact_lock(281115)');
       await client.query('CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY)');
-      for (const migration of ['001-access.sql', '002-asset-inventory.sql', '003-certificate-evidence.sql', '004-report-snapshots.sql', '005-qa-verifications.sql']) {
+      for (const migration of ['001-access.sql', '002-asset-inventory.sql', '003-certificate-evidence.sql', '004-report-snapshots.sql', '005-qa-verifications.sql', '006-finding-follow-up.sql']) {
         const applied = await client.query('SELECT version FROM schema_migrations WHERE version = $1', [migration]);
         if (!applied.rowCount) {
           await client.query(await readFile(join(__dirname, '..', 'migrations', migration), 'utf8'));

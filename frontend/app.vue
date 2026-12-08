@@ -132,12 +132,17 @@
 
       <section v-if="tab==='Findings'" class="panel">
         <div class="form">
-          <select v-model="statusFilter"><option value="">Todos los estados</option><option v-for="s in statuses" :key="s" :value="s">{{ s }}</option></select>
+          <label><input v-model="overdueOnly" type="checkbox" /> Solo vencidos</label>
+          <select v-model="statusFilter" aria-label="Filtrar por estado"><option value="">Todos los estados</option><option v-for="s in statuses" :key="s" :value="s">{{ s }}</option></select>
         </div>
         <p v-if="!filteredFindings.length">No hay hallazgos para mostrar.</p>
         <div v-for="f in filteredFindings" :key="f.id">
           <div class="finding">
-            <div><b>{{ f.title }}</b><small>{{ f.id }} · {{ f.asset || f.asset_id }} · score {{ f.riskScore }}</small></div>
+            <div>
+              <b>{{ f.title }}</b><small>{{ f.id }} · {{ f.asset || f.asset_id }} · score {{ f.riskScore }}</small>
+              <small>{{ f.owner || 'Sin responsable' }} · {{ f.dueDate || 'Sin fecha objetivo' }}</small>
+              <small v-if="f.overdue" class="finding-overdue">Vencido</small>
+            </div>
             <div class="finding-right">
               <span :class="['badge', String(f.severity).toLowerCase()]">{{ f.severity }}</span>
               <select v-model="f.status" aria-label="Estado del hallazgo" :disabled="!canWrite" @change="changeStatus(f)"><option v-for="s in statuses" :key="s" :value="s">{{ s }}</option></select>
@@ -150,6 +155,11 @@
             <dt>Impacto</dt><dd>{{ findingDetail.impact || 'Sin registrar' }}</dd>
             <dt>Recomendación</dt><dd>{{ findingDetail.recommendation || 'Sin registrar' }}</dd>
             </dl>
+            <form v-if="canWrite" class="form inventory-form" @submit.prevent="saveFollowUp(f.id)">
+              <label>Responsable de la corrección <input v-model="followUpForm.owner" maxlength="160" /></label>
+              <label>Fecha objetivo <input v-model="followUpForm.dueDate" type="date" /></label>
+              <button :disabled="savingFollowUp">Guardar seguimiento</button>
+            </form>
             <section class="finding-verifications">
               <h3>Verificación de la corrección</h3>
               <p v-if="!findingDetail.verifications.length">Aún no hay resultados de verificación.</p>
@@ -292,6 +302,9 @@ const creatingReport = ref(false)
 const auditLogs = ref<any[]>([])
 const statuses = ['NEW','CONFIRMED','IN_PROGRESS','FIXED','RETEST','RESOLVED','FALSE_POSITIVE','ACCEPTED_RISK']
 const statusFilter = ref('')
+const overdueOnly = ref(false)
+const followUpForm = reactive({ owner: '', dueDate: '' })
+const savingFollowUp = ref(false)
 const showAssetForm = ref(false)
 const editAssetId = ref('')
 const savingAsset = ref(false)
@@ -310,7 +323,9 @@ const subtitle = computed(() => ({
   Intelligence:'IA que interpreta evidencia, no ejecuta comandos.'
 }[tab.value] ?? ''))
 
-const filteredFindings = computed(() => statusFilter.value ? findings.value.filter(f=>f.status===statusFilter.value) : findings.value)
+const filteredFindings = computed(() => findings.value.filter(f =>
+  (!statusFilter.value || f.status === statusFilter.value) && (!overdueOnly.value || f.overdue),
+))
 async function request<T = any>(path: string, options: { method?: 'POST' | 'PATCH'; body?: object } = {}) {
   const currentSession = session.value
   try {
@@ -487,6 +502,7 @@ async function saveFinding() {
     await request(`assets/${findingAsset.value.id}/findings`, { method: 'POST', body: findingForm })
     closeFindingForm()
     statusFilter.value = ''
+    overdueOnly.value = false
     tab.value = 'Findings'
   } catch (e: any) {
     error.value = e?.data?.message || 'No se pudo guardar el hallazgo.'
@@ -503,6 +519,9 @@ async function viewFinding(id: string) {
   verificationForm.result = ''
   verificationForm.notes = ''
   if (close) return
+  const summary = findings.value.find(item => item.id === id)
+  followUpForm.owner = summary?.owner ?? ''
+  followUpForm.dueDate = summary?.dueDate ?? ''
   error.value = ''
   try {
     const [detail, verifications] = await Promise.all([
@@ -516,6 +535,27 @@ async function viewFinding(id: string) {
     if (requestId === findingDetailRequest) error.value = e?.data?.message || 'No se pudo cargar el detalle.'
   }
 }
+async function saveFollowUp(id: string) {
+  if (savingFollowUp.value) return
+  const currentSession = session.value
+  savingFollowUp.value = true
+  error.value = ''
+  try {
+    const saved = await request<{ owner: string | null; dueDate: string | null }>(`findings/${id}/follow-up`, {
+      method: 'PATCH', body: { owner: followUpForm.owner.trim() || null, dueDate: followUpForm.dueDate || null },
+    })
+    if (currentSession === session.value && findingDetail.value?.id === id) {
+      followUpForm.owner = saved.owner ?? ''
+      followUpForm.dueDate = saved.dueDate ?? ''
+    }
+    await load()
+  } catch (e: any) {
+    if (currentSession === session.value) error.value = e?.data?.message || 'No se pudo guardar el seguimiento.'
+  } finally {
+    savingFollowUp.value = false
+  }
+}
+
 async function saveVerification(id: string) {
   if (savingVerification.value) return
   const currentSession = session.value
@@ -574,6 +614,7 @@ watch(tab, load)
 </script>
 
 <style>
+.finding-overdue { color: var(--red, #b42318); font-weight: 700; }
 .finding-detail { margin: 0 0 12px; padding: 12px 16px; background: var(--bg); border-radius: 8px; }
 .finding-verifications li p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .finding-detail dt { font-weight: 600; }
