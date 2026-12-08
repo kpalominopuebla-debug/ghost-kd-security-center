@@ -84,6 +84,13 @@
           <button :disabled="savingAsset">Guardar activo</button>
           <button type="button" class="secondary" @click="showAssetForm = false">Cancelar</button>
         </form>
+        <form v-if="certificateAsset && canWrite" class="form inventory-form" @submit.prevent="saveCertificate">
+          <label class="scope-field">Certificado público PEM de {{ certificateAsset.name }}
+            <textarea v-model="certificatePem" maxlength="16384" rows="5" required placeholder="-----BEGIN CERTIFICATE-----"></textarea>
+          </label>
+          <button :disabled="savingCertificate">Guardar evidencia TLS</button>
+          <button type="button" class="secondary" @click="closeCertificateForm">Cancelar</button>
+        </form>
         <p v-if="!assets.length">Aún no hay activos registrados.</p>
         <div v-for="a in assets" :key="a.id" class="finding inventory-entry">
           <div>
@@ -91,8 +98,18 @@
             <small v-if="a.url">{{ a.url }}</small>
             <small>Responsable: {{ a.owner || 'Sin asignar' }}</small>
             <small class="inventory-scope">Alcance autorizado: {{ a.authorizedScope || 'Sin registrar' }}</small>
+            <div v-if="certificates[a.id]" class="certificate-evidence">
+              <strong>TLS · {{ certificates[a.id].stale ? 'URL modificada' : validityLabels[certificates[a.id].validity] }}</strong>
+              <small v-if="certificates[a.id].stale">Evidencia asociada a {{ certificates[a.id].hostname }}. Actualiza el certificado.</small>
+              <small v-else>{{ certificates[a.id].hostnameMatches ? 'Nombre compatible' : 'Nombre incompatible' }} · {{ certificates[a.id].hostname }}</small>
+              <small>Vence el {{ certificateDate(certificates[a.id].validUntil) }} UTC</small>
+            </div>
+            <small v-else>Sin evidencia TLS registrada</small>
           </div>
-          <button v-if="canWrite" type="button" class="secondary" @click="openAssetForm(a)">Editar ficha</button>
+          <div v-if="canWrite" class="inventory-actions">
+            <button type="button" class="secondary" @click="openAssetForm(a)">Editar ficha</button>
+            <button v-if="a.url" type="button" class="secondary" @click="openCertificateForm(a)">Registrar TLS</button>
+          </div>
         </div>
       </section>
 
@@ -183,6 +200,18 @@ type Asset = {
   id: string; name: string; type: string; environment: string | null;
   url?: string | null; owner?: string | null; authorizedScope?: string | null;
 }
+type CertificateEvidence = {
+  assetId: string; hostname: string; hostnameMatches: boolean; validUntil: string;
+  stale: boolean; validity: 'NOT_YET_VALID' | 'EXPIRED' | 'EXPIRING' | 'VALID';
+}
+const validityLabels = {
+  NOT_YET_VALID: 'Aún no vigente', EXPIRED: 'Vencido',
+  EXPIRING: 'Vence en 30 días o menos', VALID: 'Vigente',
+}
+const certificates = ref<Record<string, CertificateEvidence>>({})
+const certificateAsset = ref<Asset | null>(null)
+const certificatePem = ref('')
+const savingCertificate = ref(false)
 const assets = ref<Asset[]>([])
 const findings = ref<any[]>([])
 const scans = ref<any[]>([])
@@ -241,6 +270,8 @@ async function logout() {
     session.value = null
     dashboard.value = {}; assets.value = []; findings.value = []
     scans.value = []; reports.value = []; auditLogs.value = []; users.value = []
+    certificates.value = {}
+    closeCertificateForm()
     error.value = ''
   } catch (e: any) {
     error.value = e?.data?.message || 'No se pudo cerrar la sesión.'
@@ -257,13 +288,15 @@ async function load() {
       if (session.value === currentSession) users.value = accounts
       return
     }
-    const [d,a,f,s,r,au] = await Promise.all([
+    const [d,a,f,s,r,au,tls] = await Promise.all([
       request('dashboard'), request('assets'), request('findings'),
       canReview.value ? request('scans') : [],
       canReview.value ? request('reports') : [],
       canAudit.value ? request('audit') : [],
+      tab.value === 'Assets' ? request<CertificateEvidence[]>('certificates') : null,
     ])
     if (session.value !== currentSession) return
+    if (tls) certificates.value = Object.fromEntries(tls.map(item => [item.assetId, item]))
     dashboard.value = d; assets.value = a as Asset[]; findings.value = f as any[]
     scans.value = s as any[]; reports.value = r as any[]; auditLogs.value = au as any[]
     if (findings.value[0]) aiFinding.value = findings.value[0].id
@@ -289,7 +322,39 @@ async function runScan() {
   try { await request(`scans`, { method:'POST', body:{ assetId: scanAsset.value, type: scanType.value } }); await load() }
   catch(e:any){ error.value = e?.data?.message || 'No se pudo registrar la solicitud.' }
 }
+function certificateDate(value: string) {
+  return new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(value))
+}
+
+function closeCertificateForm() {
+  certificateAsset.value = null
+  certificatePem.value = ''
+}
+
+function openCertificateForm(asset: Asset) {
+  showAssetForm.value = false
+  error.value = ''
+  certificateAsset.value = asset
+  certificatePem.value = ''
+}
+
+async function saveCertificate() {
+  if (!certificateAsset.value || savingCertificate.value) return
+  savingCertificate.value = true
+  error.value = ''
+  try {
+    await request(`assets/${certificateAsset.value.id}/certificate`, { method: 'POST', body: { pem: certificatePem.value } })
+    closeCertificateForm()
+    await load()
+  } catch (e: any) {
+    error.value = e?.data?.message || 'No se pudo registrar el certificado.'
+  } finally {
+    savingCertificate.value = false
+  }
+}
+
 function openAssetForm(asset?: Asset) {
+  closeCertificateForm()
   editAssetId.value = asset?.id ?? ''
   Object.assign(assetForm, {
     name: asset?.name ?? '',
@@ -358,6 +423,8 @@ watch(tab, load)
 .inventory-form textarea { width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: 7px; font: inherit; }
 .inventory-entry > div { min-width: 0; overflow-wrap: anywhere; }
 .inventory-scope { white-space: pre-wrap; }
+.inventory-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.certificate-evidence { margin-top: 8px; padding-left: 9px; border-left: 2px solid var(--primary); }
 
 .login { min-height: 100vh; display: grid; place-content: center; padding: 24px; }
 .login form { display: grid; gap: 12px; width: min(360px, 90vw); }
